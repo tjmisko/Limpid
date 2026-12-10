@@ -11,6 +11,7 @@ use limpid_core::{
     math,
     settings::{MathBackend, Settings},
 };
+use limpid_platform::process::Group;
 use std::{
     collections::HashSet,
     ffi::OsString,
@@ -61,11 +62,7 @@ impl<F: Fn(&str) -> Option<PathBuf>> Locate for F {
 /// Next to the running executable first (the install puts them together),
 /// then on `PATH`.
 pub fn locate_installed(name: &str) -> Option<PathBuf> {
-    let sibling = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name(name))
-        .filter(|candidate| candidate.is_file());
-    sibling.or_else(|| math::find_binary(name, None))
+    limpid_platform::process::exe_sibling(name).or_else(|| math::find_binary(name, None))
 }
 
 /// A duration of `seconds` that never panics: a negative or NaN value is
@@ -122,7 +119,7 @@ pub fn plan(
 
 struct Running {
     job: HelperJob,
-    child: Child,
+    child: Group,
     started: Instant,
     stderr: Receiver<String>,
 }
@@ -157,16 +154,10 @@ pub fn first_error_line(stderr: &str) -> Option<&str> {
 }
 
 impl Running {
-    /// Kill the child and everything it started.
+    /// Kill the child and everything it started. `spawn` detaches it, so it
+    /// leads a process group of its own.
     fn kill(&mut self) {
-        // SAFETY: the child leads its own process group (see `spawn`), so the
-        // group id is the child's pid; killing a gone group is harmless.
-        #[cfg(unix)]
-        unsafe {
-            libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL);
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.child.kill();
     }
 }
 
@@ -190,7 +181,7 @@ impl Helpers {
             match spawn(&job) {
                 Ok((child, stderr)) => self.running.push(Running {
                     job,
-                    child,
+                    child: Group::new(child),
                     started: Instant::now(),
                     stderr,
                 }),

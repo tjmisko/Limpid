@@ -22,7 +22,6 @@ use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    process::Command,
     rc::Rc,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
@@ -632,7 +631,7 @@ fn capture_files(root: PathBuf) -> Vec<PathBuf> {
 }
 
 fn capture_with_rg(root: &Path) -> Option<Vec<PathBuf>> {
-    let mut command = Command::new("rg");
+    let mut command = limpid_platform::process::command("rg");
     command
         .arg("--files")
         .arg("--null")

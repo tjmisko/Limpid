@@ -9,7 +9,7 @@ use limpid_core::{
 use std::{
     ops::Range,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// What a search of a source range found.
@@ -61,7 +61,7 @@ pub struct SpawnOpener;
 impl Opener for SpawnOpener {
     fn open(&self, argv: &[String]) -> Result<(), String> {
         let (program, args) = argv.split_first().ok_or("open_command is empty")?;
-        Command::new(program)
+        limpid_platform::process::command(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -74,11 +74,11 @@ impl Opener for SpawnOpener {
 
 /// The opener used when `view.open_command` is unset, for `os` (as in
 /// `std::env::consts::OS`).
-fn default_template(os: &str) -> &'static str {
-    match os {
-        "macos" => "open {path}",
-        _ => "xdg-open {path}",
-    }
+fn default_template(os: &str) -> String {
+    // Where there is no opener to run (Windows, for now), keep xdg-open: the
+    // error names it, and `view.open_command` replaces it.
+    let program = limpid_platform::launch::opener(os).unwrap_or("xdg-open");
+    format!("{program} {{path}}")
 }
 
 /// The argv for opening `target`: `template` split on whitespace (no shell),
@@ -87,6 +87,7 @@ fn default_template(os: &str) -> &'static str {
 pub fn expand_command(template: Option<&str>, target: &Target, os: &str) -> Vec<String> {
     let template = template
         .filter(|template| !template.trim().is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| default_template(os));
     let path = target.path.to_string_lossy();
     let line = target.line.unwrap_or(1).to_string();
@@ -125,6 +126,7 @@ pub fn current_os() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn target(path: &str, line: Option<u32>) -> Target {
         Target {

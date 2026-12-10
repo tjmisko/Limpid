@@ -304,12 +304,7 @@ fn codex_hook() -> Result<(), Box<dyn Error>> {
         if page.is_empty() {
             return Err("limpid-core returned no page".into());
         }
-        let sibling = executable.with_file_name("limpid");
-        let viewer = if sibling.is_file() {
-            sibling
-        } else {
-            PathBuf::from("limpid")
-        };
+        let viewer = limpid_platform::process::exe_sibling_or_path("limpid");
         let opened = Command::new(viewer)
             .args(["--source-backed", &page])
             .output()?;

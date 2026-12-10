@@ -13,7 +13,7 @@
 use crate::doc::{Block, BlockKind, Doc, Inline, Mode};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// How sure extraction is that a candidate is meant as a path. Lower is
 /// surer; results sort by it.
@@ -94,7 +94,7 @@ impl Fs for RealFs {
         path.is_dir()
     }
     fn git_root(&self, dir: &Path) -> Option<PathBuf> {
-        let output = Command::new("git")
+        let output = limpid_platform::process::command("git")
             .arg("-C")
             .arg(dir)
             .args(["rev-parse", "--show-toplevel"])
@@ -116,7 +116,7 @@ impl Fs for RealFs {
         if let Some(cached) = self.cache.borrow().get(root) {
             return cached.clone();
         }
-        let files = Command::new("git")
+        let files = limpid_platform::process::command("git")
             .arg("-C")
             .arg(root)
             .args([
