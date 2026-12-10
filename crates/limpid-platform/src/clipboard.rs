@@ -9,10 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
-use crate::unix::{find_executable, native_copy, native_read, pipe_into, shell};
-#[cfg(windows)]
-use crate::windows::{find_executable, native_copy, native_read, pipe_into, shell};
+use crate::os::{
+    clipboard::{native_copy, native_read, pipe_into},
+    files::find_executable,
+    launch::shell,
+};
 
 /// How long a paste waits for the clipboard owner before giving up, so a
 /// stuck `wl-paste` cannot freeze the window.
