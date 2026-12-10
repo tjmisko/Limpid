@@ -4,6 +4,7 @@
 //! next to the few helpers that are the same everywhere.
 
 pub mod clipboard;
+mod verbatim;
 
 #[cfg(unix)]
 mod unix;

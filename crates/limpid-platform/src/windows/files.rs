@@ -7,6 +7,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The absolute path to `path` with every link resolved: `canonicalize`,
+/// without the `\\?\` prefix when the result is a plain drive path, so it
+/// reads, displays and compares like any other path the user types.
+pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let resolved = std::fs::canonicalize(path)?;
+    let plain = resolved
+        .to_str()
+        .and_then(crate::verbatim::strip)
+        .map(PathBuf::from);
+    Ok(plain.unwrap_or(resolved))
+}
+
 pub fn create_private(path: impl AsRef<Path>) -> io::Result<File> {
     std::fs::OpenOptions::new()
         .write(true)

@@ -5,6 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The absolute path to `path` with every link resolved: `canonicalize`.
+pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    fs::canonicalize(path)
+}
+
 pub fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path)
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
