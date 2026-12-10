@@ -157,14 +157,14 @@ fn checkout(url: &str, rev: &str, destination: &Path) -> Result<(), Box<dyn Erro
     if destination.exists() {
         fs::remove_dir_all(destination)?;
     }
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .args(["clone", "--filter=blob:none", "--no-checkout", url])
         .arg(destination))?;
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .arg("-C")
         .arg(destination)
         .args(["fetch", "--depth", "1", "origin", rev]))?;
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .arg("-C")
         .arg(destination)
         .args(["checkout", "--detach", rev]))?;
@@ -184,19 +184,19 @@ fn compile(grammar: &Grammar, root: &Path, destination: &Path) -> Result<(), Box
     if scanner_cpp.is_file() {
         let parser_obj = destination.with_extension("parser.o");
         let scanner_obj = destination.with_extension("scanner.o");
-        run(Command::new("cc")
+        run(limpid_platform::process::command("cc")
             .args(["-O2", "-fPIC", "-c", "-I"])
             .arg(&src)
             .arg(&parser)
             .arg("-o")
             .arg(&parser_obj))?;
-        run(Command::new("c++")
+        run(limpid_platform::process::command("c++")
             .args(["-O2", "-fPIC", "-c", "-I"])
             .arg(&src)
             .arg(&scanner_cpp)
             .arg("-o")
             .arg(&scanner_obj))?;
-        run(Command::new("c++")
+        run(limpid_platform::process::command("c++")
             .arg("-shared")
             .arg(&parser_obj)
             .arg(&scanner_obj)
@@ -205,7 +205,7 @@ fn compile(grammar: &Grammar, root: &Path, destination: &Path) -> Result<(), Box
         fs::remove_file(parser_obj)?;
         fs::remove_file(scanner_obj)?;
     } else {
-        let mut command = Command::new("cc");
+        let mut command = limpid_platform::process::command("cc");
         command
             .args(["-O2", "-fPIC", "-shared", "-I"])
             .arg(&src)

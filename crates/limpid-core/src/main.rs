@@ -288,7 +288,7 @@ fn codex_hook() -> Result<(), Box<dyn Error>> {
             .filter(|path| !path.is_empty())
             .ok_or("Codex hook has no transcript path; paginated history is not supported yet")?;
         let executable = std::env::current_exe()?;
-        let mut render = Command::new(&executable);
+        let mut render = limpid_platform::process::command(&executable);
         render.args(["codex", spec, "--session", session, "--transcript", source]);
         if let Some(cwd) = event["cwd"].as_str() {
             render.current_dir(cwd);
@@ -305,7 +305,7 @@ fn codex_hook() -> Result<(), Box<dyn Error>> {
             return Err("limpid-core returned no page".into());
         }
         let viewer = limpid_platform::process::exe_sibling_or_path("limpid");
-        let opened = Command::new(viewer)
+        let opened = limpid_platform::process::command(viewer)
             .args(["--source-backed", &page])
             .output()?;
         if !opened.status.success() {
@@ -587,7 +587,7 @@ fn send() -> Result<(), Box<dyn Error>> {
             .ok()
             .filter(|id| !id.is_empty())
             .ok_or("Codex feedback has no session ID")?;
-        let output = Command::new("codex")
+        let output = limpid_platform::process::command("codex")
             .args([
                 "queue",
                 "--thread",
