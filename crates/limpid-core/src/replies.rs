@@ -239,7 +239,7 @@ pub enum FileEdit {
 
 impl FileRevision {
     pub fn open(path: &Path) -> Result<Self, std::io::Error> {
-        let path = fs::canonicalize(path)?;
+        let path = limpid_platform::files::canonical(path)?;
         Ok(Self {
             source: fs::read(&path)?,
             path,

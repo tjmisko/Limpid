@@ -776,7 +776,7 @@ fn should_skip_names_that_are_not_unicode() {
 
 #[test]
 fn should_offer_only_directories_that_cd_then_finds() {
-    let dir = scratch("cd").canonicalize().unwrap();
+    let dir = limpid_platform::files::canonical(scratch("cd")).unwrap();
     for name in ["a b", "-", "~", "#x", "caf\u{e9}"] {
         std::fs::create_dir(dir.join(name)).unwrap();
     }

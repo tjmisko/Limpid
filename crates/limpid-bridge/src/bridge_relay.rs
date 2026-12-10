@@ -244,8 +244,7 @@ pub fn page_from_agent_files(page: &Path, route: &str) -> Result<OpenPage, Strin
     let replies = read_feedback(page).map_err(|error| format!("{}: {error}", page.display()))?;
     let annotations = serde_json::to_value(replies).map_err(|error| error.to_string())?;
     let revision = read_revision(page)?.revision;
-    let remote_path = page
-        .canonicalize()
+    let remote_path = limpid_platform::files::canonical(page)
         .unwrap_or_else(|_| page.to_path_buf())
         .to_string_lossy()
         .into_owned();

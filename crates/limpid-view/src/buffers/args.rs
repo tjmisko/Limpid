@@ -13,7 +13,9 @@ pub struct ArgList {
 
 /// Two names for the same file compare equal.
 fn same_file(left: &Path, right: &Path) -> bool {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| {
+        limpid_platform::files::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+    };
     left == right || canonical(left) == canonical(right)
 }
 

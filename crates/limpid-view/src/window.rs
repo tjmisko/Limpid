@@ -619,7 +619,7 @@ impl App {
 /// the file the window watches, the buffer's name, and what the replies
 /// sidecar is keyed by, so two windows on one `path` write one sidecar.
 pub fn page_key(paths: &Paths, path: &Path) -> PathBuf {
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = limpid_platform::files::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     limpid_core::recent::key(paths, &canonical)
 }
 
@@ -1064,10 +1064,10 @@ mod tests {
         }
         std::fs::write(cache.join("notes.md"), "notes").unwrap();
         let paths = Paths {
-            cache: Some(base.canonicalize().unwrap()),
+            cache: Some(limpid_platform::files::canonical(&base).unwrap()),
             ..Paths::default()
         };
-        (paths, cache.canonicalize().unwrap())
+        (paths, limpid_platform::files::canonical(&cache).unwrap())
     }
 
     fn window_of(paths: &[PathBuf]) -> Buffers {

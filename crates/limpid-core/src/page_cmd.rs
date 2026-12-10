@@ -347,7 +347,7 @@ impl Page {
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
             return Err("page must be an agent page or a .md file".into());
         }
-        let source = std::fs::canonicalize(path)?;
+        let source = limpid_platform::files::canonical(path)?;
         let text = std::fs::read_to_string(&source)?;
         let request = file_page(source.clone(), &text);
         Ok(Self {

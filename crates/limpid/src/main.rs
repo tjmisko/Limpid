@@ -236,7 +236,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         if !extra_targets.is_empty() {
             return Err("a directory cannot be one of several targets".into());
         }
-        let dir = Path::new(&target).canonicalize()?;
+        let dir = limpid_platform::files::canonical(&target)?;
         if !separate && !bridged()? {
             return open_picker(
                 scheme,
@@ -314,7 +314,7 @@ fn argument_list(
             let path = Path::new(arg);
             let absolute = std::path::absolute(path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok(absolute.canonicalize().unwrap_or(absolute))
+            Ok(limpid_platform::files::canonical(&absolute).unwrap_or(absolute))
         })
         .collect()
 }
@@ -381,7 +381,7 @@ fn open_turn_picker(scheme: Scheme, index: &Path) -> Result<(), Box<dyn Error>> 
         return Err("--turns cannot open over the bridge to another machine".into());
     }
     let index = std::path::absolute(index)?;
-    let index = index.canonicalize().unwrap_or(index);
+    let index = limpid_platform::files::canonical(&index).unwrap_or(index);
     open_picker(
         scheme,
         &Pick {
@@ -432,14 +432,14 @@ fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
     let (path, source, source_hash) = match &opening.target {
         Target::Markdown(path) => {
             let bytes = std::fs::read(path)?;
-            let path = path.canonicalize()?;
+            let path = limpid_platform::files::canonical(path)?;
             (
                 path.clone(),
                 Some(path),
                 Some(limpid_shared::replies::source_hash(&bytes)),
             )
         }
-        Target::AgentPage(path) => (path.canonicalize()?, None, None),
+        Target::AgentPage(path) => (limpid_platform::files::canonical(path)?, None, None),
         Target::Html(_) => return Err(PLAIN_HTML.into()),
         Target::Stdin => {
             let mut source = Vec::new();
@@ -448,7 +448,7 @@ fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
             std::fs::create_dir_all(&cache)?;
             let path = cache.join(format!("stdin-{}.md", unique_suffix()?));
             std::fs::write(&path, source)?;
-            let path = path.canonicalize()?;
+            let path = limpid_platform::files::canonical(&path)?;
             // Housekeeping must not stop the page from opening.
             if let Err(error) = prune_stdin_pages(&cache, &path, KEEP_STDIN_PAGES) {
                 eprintln!("limpid: could not prune old stdin pages: {error}");

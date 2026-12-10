@@ -285,8 +285,7 @@ mod tests {
     }
     #[test]
     fn should_receive_the_handoff_when_the_sender_closed_before_it_was_read() {
-        let dir = Path::new("/tmp")
-            .canonicalize()
+        let dir = limpid_platform::files::canonical("/tmp")
             .unwrap()
             .join(format!("limpid-closed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

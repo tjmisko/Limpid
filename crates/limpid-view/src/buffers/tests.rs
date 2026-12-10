@@ -1427,7 +1427,7 @@ fn cd_scratch(name: &str, subdirs: &[&str]) -> PathBuf {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    limpid_platform::files::canonical(&dir).unwrap()
 }
 
 #[test]

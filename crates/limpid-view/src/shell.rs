@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn should_run_in_the_directory_it_is_given() {
-        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(std::env::temp_dir()).unwrap();
         let mut shell = Shell::default();
         shell.start_with(sh("pwd -P"), "pwd -P", &dir);
         let run = finish(&mut shell);
