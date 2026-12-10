@@ -55,3 +55,14 @@ jobs:
         # with a Windows machine sorts them, this job proves that Windows
         # builds and that the listener works.
       - run: cargo test -p limpid-core --test listen_pipe
+
+  # Type-check the whole workspace for Windows from Linux; warnings fail.
+  windows-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: scripts/check-windows
