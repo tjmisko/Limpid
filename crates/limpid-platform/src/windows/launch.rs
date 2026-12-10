@@ -1,8 +1,6 @@
 use std::{
     ffi::{OsStr, OsString},
-    io,
     os::windows::process::CommandExt,
-    path::Path,
     process::Command,
 };
 
@@ -42,16 +40,4 @@ fn cmd_script(command: &mut Command, script: &OsStr) {
     line.push(script);
     line.push("\"");
     command.raw_arg(line);
-}
-
-/// Open `path` in the program the desktop associates with it.
-// WINDOWS-TODO(B): ShellExecuteW with the "open" verb.
-pub fn open_default(path: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "cannot open {} yet on Windows; set view.open_command",
-            path.display()
-        ),
-    ))
 }

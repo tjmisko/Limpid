@@ -1,10 +1,4 @@
-use std::{
-    ffi::OsStr,
-    io,
-    os::unix::process::CommandExt,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{ffi::OsStr, os::unix::process::CommandExt, process::Command};
 
 pub fn detached(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
@@ -24,19 +18,6 @@ pub fn user_shell(script: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(shell);
     command.arg("-c").arg(script);
     command
-}
-
-/// Open `path` in the program the desktop associates with it, without
-/// waiting for it.
-pub fn open_default(path: &Path) -> io::Result<()> {
-    let program = crate::launch::opener(std::env::consts::OS).unwrap_or("xdg-open");
-    crate::process::command(program)
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
 }
 
 #[cfg(test)]

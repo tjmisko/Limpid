@@ -106,7 +106,6 @@ the pipe gets an owner-only DACL (owner, SYSTEM, Administrators).
 pub fn detached(program: impl AsRef<OsStr>) -> Command;     // own process group
 pub fn shell(script: impl AsRef<OsStr>) -> Command;         // sh -c / cmd /S /C
 pub fn user_shell(script: impl AsRef<OsStr>) -> Command;    // $SHELL -c / %COMSPEC% /S /C
-pub fn open_default(path: &Path) -> io::Result<()>;          // xdg-open / open; Windows: Unsupported
 pub fn opener(os: &str) -> Option<&'static str>;             // "open", "xdg-open", None for "windows"
 pub const WEB_HOST: bool;                                    // limpid-host is built (Linux)
 ```
@@ -200,7 +199,7 @@ nothing yet on Windows.
 | Unit | Scope |
 |---|---|
 | A | Named pipes: read/write timeouts and busy-pipe retries in `ipc`; squatting protection (`FILE_FLAG_FIRST_PIPE_INSTANCE`, check the server's owner) |
-| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end), `open_default` (`ShellExecuteW`) |
+| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end) |
 | D | Windows paths in `gf` (`file_refs.rs`) |
 | E | Clipboard images (`CF_DIB`/PNG) instead of the `PASTE_IMAGE` shell script |
 | F | Tree-sitter grammars: a Windows compiler and `.dll` |
