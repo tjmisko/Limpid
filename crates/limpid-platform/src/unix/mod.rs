@@ -5,6 +5,7 @@ pub mod dirs;
 pub mod files;
 pub mod ipc;
 pub mod launch;
+pub mod process;
 
 /// Tests that change the environment hold this lock, so they do not race
 /// each other or a test that reads the variables they change.
