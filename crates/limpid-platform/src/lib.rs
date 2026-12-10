@@ -53,3 +53,17 @@ pub mod ipc {
         Incoming, Listener, Stream, address, bind, connect, set_read_timeout, set_write_timeout,
     };
 }
+
+/// An `OsString` from raw bytes, such as one name in `git ls-files -z`
+/// output. Exact on Unix, where names are bytes; on Windows, where names are
+/// UTF-16, bytes that are not UTF-8 are replaced.
+#[cfg(unix)]
+pub fn os_string_from_bytes(bytes: &[u8]) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(bytes).to_os_string()
+}
+
+#[cfg(windows)]
+pub fn os_string_from_bytes(bytes: &[u8]) -> std::ffi::OsString {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}

@@ -164,7 +164,6 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn label(path: &str, home: Option<&str>) -> PathLabel {
         PathLabel::of_file(Path::new(path), home.map(Path::new))
@@ -222,7 +221,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn should_show_a_path_that_is_not_utf8_with_replacement_characters() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
         let path = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff\xfe/na\xc3me.md"));
         let label = PathLabel::of_file(&path, None);
         assert_eq!(label.dir, "/tmp/\u{fffd}\u{fffd}/");

@@ -319,6 +319,7 @@ impl Harness {
     }
 
     /// Point the page's meta at the agent listener `socket`, as `/read` does.
+    #[cfg(unix)]
     fn point_at_socket(&self, socket: &std::path::Path) {
         std::fs::write(
             self.page.with_extension("meta.json"),
@@ -332,6 +333,7 @@ impl Harness {
     }
 
     /// The lines of the delivery log, parsed.
+    #[cfg(unix)]
     fn delivery_log(&self) -> Vec<serde_json::Value> {
         let log = self
             .dir
