@@ -61,7 +61,10 @@ pub struct SpawnOpener;
 impl Opener for SpawnOpener {
     fn open(&self, argv: &[String]) -> Result<(), String> {
         let (program, args) = argv.split_first().ok_or("open_command is empty")?;
-        limpid_platform::process::command(program)
+        // Not `process::command`: it suppresses the console window on
+        // Windows, and the user's open command may be a console program
+        // (nvim in a terminal wrapper, say) that must get a window of its own.
+        std::process::Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
