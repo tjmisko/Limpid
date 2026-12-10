@@ -104,8 +104,8 @@ the pipe gets an owner-only DACL (owner, SYSTEM, Administrators).
 
 ```rust
 pub fn detached(program: impl AsRef<OsStr>) -> Command;     // own process group
-pub fn shell(script: impl AsRef<OsStr>) -> Command;         // sh -c / cmd /C
-pub fn user_shell(script: impl AsRef<OsStr>) -> Command;    // $SHELL -c / %COMSPEC% /C
+pub fn shell(script: impl AsRef<OsStr>) -> Command;         // sh -c / cmd /S /C
+pub fn user_shell(script: impl AsRef<OsStr>) -> Command;    // $SHELL -c / %COMSPEC% /S /C
 pub fn open_default(path: &Path) -> io::Result<()>;          // xdg-open / open; Windows: Unsupported
 pub fn opener(os: &str) -> Option<&'static str>;             // "open", "xdg-open", None for "windows"
 pub const WEB_HOST: bool;                                    // limpid-host is built (Linux)
@@ -200,7 +200,7 @@ nothing yet on Windows.
 | Unit | Scope |
 |---|---|
 | A | Named pipes: read/write timeouts and busy-pipe retries in `ipc`; squatting protection (`FILE_FLAG_FIRST_PIPE_INSTANCE`, check the server's owner) |
-| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end), `open_default` (`ShellExecuteW`), `cmd /C` quoting |
+| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end), `open_default` (`ShellExecuteW`) |
 | D | Windows paths in `gf` (`file_refs.rs`) |
 | E | Clipboard images (`CF_DIB`/PNG) instead of the `PASTE_IMAGE` shell script |
 | F | Tree-sitter grammars: a Windows compiler and `.dll` |
@@ -228,9 +228,6 @@ nothing yet on Windows.
   grandchild outlives a timeout. (B)
 - `process::on_shutdown` registers nothing: closing the console or logging
   off does not save open pages first. (B)
-- `launch::shell` and `launch::user_shell` pass the script with `arg`, which
-  quotes for the MSVC runtime, not for `cmd`; scripts with quotes may break.
-  (B)
 - The default `gf` opener is still `xdg-open` on Windows (no `opener`);
   `view.open_command` works around it. (B)
 - `file_refs.rs` rejects Windows-style paths (`is_windows_path`: any `\` or a
