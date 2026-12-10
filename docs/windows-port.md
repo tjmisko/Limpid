@@ -84,7 +84,10 @@ recent-file and zoom keys and buffer names compare equal to typed paths.
 `PATHEXT` on Windows.
 
 `ipc` (local sockets on Unix, named pipes on Windows, both through
-`interprocess`):
+`interprocess`). This is not a neutral API yet: `Stream`, `Listener` and
+`Incoming` are `interprocess` types, and `address` returns its `Name`, so a
+caller that names them depends on that crate. Hiding them behind types of this
+crate's own is future work.
 
 ```rust
 pub type Stream;
@@ -114,9 +117,11 @@ pub const WEB_HOST: bool;                                    // limpid-host is b
 
 ```rust
 pub fn command(program: impl AsRef<OsStr>) -> Command;      // CREATE_NO_WINDOW on Windows
-pub struct Group;                                           // a detached child and its descendants
+pub struct Group;                                           // a child that leads its own group, and its descendants
 impl Group {
-    pub fn new(child: Child) -> Self;
+    pub fn spawn(command: &mut Command) -> io::Result<Group>; // makes the group itself
+    pub fn take_stderr(&mut self) -> Option<ChildStderr>;
+    pub fn take_stdout(&mut self) -> Option<ChildStdout>;
     pub fn id(&self) -> u32;
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>>;
     pub fn kill(&mut self);                                 // killpg on Unix; child only on Windows
@@ -129,8 +134,9 @@ pub fn exe_sibling_or_path(name: &str) -> PathBuf;
 `process::command` is for children with piped or null stdio: on Windows they
 get no console, because the viewer is a GUI-subsystem program and every
 console child would otherwise flash a window. A child that must write to the
-caller's console (the picker `limpid` runs with inherited stderr, for
-example) keeps `Command::new`. `on_shutdown` is the SIGINT/SIGTERM thread
+caller's console (`limpid` starting `limpid-view --picker` with inherited
+stderr, for example) keeps `Command::new`. So does the user's
+`view.open_command` for `gf`, which may be a console program. `on_shutdown` is the SIGINT/SIGTERM thread
 on Unix (signal-hook is now a Unix dependency of this crate only) and does
 nothing yet on Windows.
 
@@ -145,7 +151,8 @@ nothing yet on Windows.
 - `limpid-view/src/goto_file.rs`: the default `gf` opener comes from
   `launch::opener`; the spawn uses `process::command`.
 - `process::command` for nvim `--embed` (`editor/mod.rs`), `rg`
-  (`picker.rs`), the picker's `limpid` (`picker.rs`), and `git`
+  (`picker.rs`), the `limpid` the picker starts to open a file
+  (`picker.rs`, `open_selected`), and `git`
   (`limpid-core/src/file_refs.rs`). `launch::shell` uses it on Windows, which
   covers reply commands (`replies.rs`) and the clipboard's configured commands.
 - `exe_sibling_or_path` for every hand-rolled `current_exe().with_file_name`
@@ -200,6 +207,7 @@ nothing yet on Windows.
 |---|---|
 | A | Named pipes: read/write timeouts and busy-pipe retries in `ipc`; squatting protection (`FILE_FLAG_FIRST_PIPE_INSTANCE`, check the server's owner) |
 | B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end) |
+| C | Canonical paths and exe siblings sweep (done in this branch) |
 | D | Windows paths in `gf` (`file_refs.rs`) |
 | E | Clipboard images (`CF_DIB`/PNG) instead of the `PASTE_IMAGE` shell script |
 | F | Tree-sitter grammars: a Windows compiler and `.dll` |
@@ -229,6 +237,14 @@ nothing yet on Windows.
   off does not save open pages first. (B)
 - The default `gf` opener is still `xdg-open` on Windows (no `opener`);
   `view.open_command` works around it. (B)
+- `gf` runs `view.open_command` with a plain `Command` and null stdio, so
+  that a console program is not hidden. On Windows it gets a console window
+  but no stdin: an interactive program such as nvim needs a wrapper that opens
+  its own terminal (`wt`, `cmd /c start`). Unchecked on Windows.
+- `limpid-core` sends a reply to a WezTerm pane with `wezterm cli send-text`,
+  a plain `Command` that inherits stdout and stderr. If `limpid-core` runs
+  without a console (started by `helpers::spawn`) that child opens a console
+  window. It was left alone because its errors should stay visible.
 - `file_refs.rs` rejects Windows-style paths (`is_windows_path`: any `\` or a
   drive letter), so `gf` finds nothing on `C:\...` or `src\main.rs`. (D)
 - Clipboard image paste runs a `sh` script through `cmd` and fails. (E)
@@ -271,9 +287,13 @@ Decisions made in W1:
 9. `launch::shell` on Windows now uses `process::command` (no console). All
    its callers capture or discard stdio.
 10. `process::command` is not used where a child inherits the caller's
-    console (`limpid`'s picker and `limpid-core codex` runs, the `limpid`
-    that `limpid-core` opens), since on Windows such a child would lose its
-    output.
+    console or must get one of its own: the `limpid-view --picker` that
+    `limpid` starts (inherited stderr), `limpid-core`'s `wezterm cli
+    send-text` (inherited stdout and stderr), and the `view.open_command` that
+    `gf` runs. Children of `limpid-core` and `limpid-view` whose stdio is
+    piped or null (latex, dvisvgm, pdftoppm, typst, git, cc, codex, the
+    `limpid` that `limpid-core` opens) all use it, since `limpid-core` itself
+    runs without a console when `helpers::spawn` starts it.
 11. Integration tests under `tests/` keep `canonicalize`; they are Unix-only
     and it is identical there.
 12. `with_class` stays in limpid-view (winit types), and the
