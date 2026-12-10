@@ -5,9 +5,37 @@
 const MAX_PATH: usize = 260;
 
 /// DOS device names, reserved in every directory with any extension.
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+const RESERVED: [&str; 30] = [
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{b9}",
+    "COM\u{b2}",
+    "COM\u{b3}",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{b9}",
+    "LPT\u{b2}",
+    "LPT\u{b3}",
 ];
 
 /// `path` without its `\\?\` prefix when what follows is a plain drive path
@@ -98,5 +126,44 @@ mod tests {
     fn should_count_utf16_units_not_bytes_for_the_length_limit() {
         let wide = format!(r"\\?\C:\{}", "é".repeat(200));
         assert_eq!(strip(&wide).map(|plain| plain.chars().count()), Some(203));
+    }
+
+    #[test]
+    fn should_keep_the_prefix_when_a_component_is_a_console_device() {
+        assert_eq!(strip(r"\\?\C:\dir\CONIN$"), None);
+        assert_eq!(strip(r"\\?\C:\dir\conout$.txt"), None);
+        assert_eq!(strip(r"\\?\C:\dir\CONIN$x"), Some(r"C:\dir\CONIN$x"));
+    }
+
+    #[test]
+    fn should_keep_the_prefix_when_a_component_is_a_superscript_device() {
+        for name in [
+            "COM\u{b9}",
+            "COM\u{b2}",
+            "COM\u{b3}",
+            "LPT\u{b9}",
+            "LPT\u{b2}",
+            "LPT\u{b3}",
+            "com\u{b2}.md",
+        ] {
+            assert_eq!(strip(&format!(r"\\?\C:\dir\{name}")), None, "{name}");
+        }
+        assert_eq!(
+            strip("\\\\?\\C:\\dir\\COM\u{2074}"),
+            Some("C:\\dir\\COM\u{2074}")
+        );
+    }
+
+    #[test]
+    fn should_count_utf16_units_for_characters_outside_the_bmp_at_the_limit() {
+        // Each of these is one char, two UTF-16 units, four bytes.
+        let astral = "\u{1d49c}";
+        let fits = format!(r"\\?\C:\{}", astral.repeat(128));
+        assert_eq!(
+            strip(&fits).map(|plain| plain.encode_utf16().count()),
+            Some(259)
+        );
+        let over = format!(r"\\?\C:\{}a", astral.repeat(128));
+        assert_eq!(strip(&over), None);
     }
 }
