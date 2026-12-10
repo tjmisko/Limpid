@@ -8,10 +8,12 @@ use std::{
 
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+/// The creation flags of a detached child: no console, a process group of its own.
+pub(crate) const DETACHED_FLAGS: u32 = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
 
 pub fn detached(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
-    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    command.creation_flags(DETACHED_FLAGS);
     command
 }
 

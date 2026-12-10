@@ -1,7 +1,8 @@
 use std::{
     ffi::OsStr,
     io,
-    process::{Child, Command, ExitStatus},
+    os::unix::process::CommandExt,
+    process::{Child, ChildStderr, ChildStdout, Command, ExitStatus},
 };
 
 /// A command for a child whose stdio is piped or null. Plain on Unix.
@@ -9,16 +10,30 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     Command::new(program)
 }
 
-/// A child that leads its own process group (spawn it from
-/// [`crate::launch::detached`]), with everything it starts.
+/// A child that leads its own process group, with everything it starts.
+/// [`Group::spawn`] is the only way to make one, so the child is always in a
+/// group of its own.
 #[derive(Debug)]
 pub struct Group {
     child: Child,
 }
 
 impl Group {
-    pub fn new(child: Child) -> Self {
-        Self { child }
+    /// Start `command` as the leader of a new process group. Set its
+    /// arguments and stdio first.
+    pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        command.process_group(0);
+        command.spawn().map(|child| Self { child })
+    }
+
+    /// The child's piped stderr, once.
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    /// The child's piped stdout, once.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
     }
 
     pub fn id(&self) -> u32 {
@@ -81,17 +96,17 @@ mod tests {
 
     #[test]
     fn should_kill_the_children_of_a_group_when_it_is_killed() {
-        let mut child = crate::launch::detached("sh")
-            .args(["-c", "sleep 30 & echo $!; wait"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut group = Group::spawn(
+            Command::new("sh")
+                .args(["-c", "sleep 30 & echo $!; wait"])
+                .stdout(Stdio::piped()),
+        )
+        .unwrap();
         let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
+        BufReader::new(group.take_stdout().unwrap())
             .read_line(&mut line)
             .unwrap();
         let grandchild: libc::pid_t = line.trim().parse().unwrap();
-        let mut group = Group::new(child);
         assert!(group.try_wait().unwrap().is_none());
         group.kill();
         let deadline = Instant::now() + Duration::from_secs(5);

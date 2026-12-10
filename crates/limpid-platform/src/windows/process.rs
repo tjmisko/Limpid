@@ -2,7 +2,7 @@ use std::{
     ffi::OsStr,
     io,
     os::windows::process::CommandExt,
-    process::{Child, Command, ExitStatus},
+    process::{Child, ChildStderr, ChildStdout, Command, ExitStatus},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -17,15 +17,29 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
-/// A child started from [`crate::launch::detached`], with everything it starts.
+/// A child started detached, with everything it starts. [`Group::spawn`] is
+/// the only way to make one.
 #[derive(Debug)]
 pub struct Group {
     child: Child,
 }
 
 impl Group {
-    pub fn new(child: Child) -> Self {
-        Self { child }
+    /// Start `command` detached, in a process group of its own (the flags
+    /// of [`crate::launch::detached`]). Set its arguments and stdio first.
+    pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        command.creation_flags(crate::launch::DETACHED_FLAGS);
+        command.spawn().map(|child| Self { child })
+    }
+
+    /// The child's piped stderr, once.
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    /// The child's piped stdout, once.
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
     }
 
     pub fn id(&self) -> u32 {
