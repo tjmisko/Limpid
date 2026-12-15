@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fails when limpid-view links a shared library that is not listed in
+# scripts/view-libraries.
+#
+#   cargo build --release --locked -p limpid-view
+#   scripts/check-view-libraries [DIRECTORY]      default: target/release
+#
+# Linux only: it reads ELF with readelf.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+list=$root/scripts/view-libraries
+directory=${1:-$root/target/release}
+
+allowed=$(grep -v -e '^#' -e '^$' "$list")
+linked=$(readelf -d "$directory/limpid-view" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p')
+[ -n "$linked" ] || { echo "readelf found no libraries in limpid-view" >&2; exit 1; }
+
+failed=0
+for library in $linked; do
+  if printf '%s\n' "$allowed" | grep -qxF "$library"; then
+    echo "limpid-view links $library"
+    continue
+  fi
+  echo "limpid-view links a new library: $library" >&2
+  failed=1
+done
+
+[ "$failed" = 0 ] || echo "To allow one, add it to $list" >&2
+exit "$failed"

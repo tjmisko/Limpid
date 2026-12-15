@@ -20,15 +20,15 @@ jobs:
         # The one-line installer, against fake releases: no network.
       - run: scripts/test-get.sh
 
-  release-size:
-    name: release size
+  view-libraries:
+    name: view libraries
     # The same machine as the Linux build in release.yml.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked -p limpid -p limpid-core -p limpid-view
-      - run: scripts/check-release-size
+      - run: cargo build --release --locked -p limpid-view
+      - run: scripts/check-view-libraries
 
   macos:
     runs-on: macos-latest
