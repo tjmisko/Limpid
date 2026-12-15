@@ -1,0 +1,11 @@
+title: None
+toc:
+fields:
+blocks:
+  [0] paragraph @ 0..52 "Inline $x^2$ and $$\\frac{1}{2}$$, price $5 and ~$3.\n"
+    text "Inline "
+    math latex="x^2" hash=f6cf45506140c18d
+    text " and "
+    math latex="\\frac{1}{2}" hash=c51c188ab56dbbe0
+    text ", price $5 and ~$3."
+  [1] mermaid source="graph TD; A-->B\n" hash=544ddfe193cb72d91c415575e8cb9280cff812af03ee5f8e5abb318c8b95e644 @ 53..83 "```mermaid\ngraph TD; A-->B\n```"

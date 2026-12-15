@@ -186,7 +186,7 @@ test('should report the first stderr line when limpid --turns fails', async ($, 
 
 test('should open the page from ~/.local/bin when /read runs and limpid is not on PATH',async ($, on) => {
   const state = fresh()
-  state.answers.set('limpid-core', { exitCode: 0, stdout: '/cache/claude-page.html\n', stderr: '' })
+  state.answers.set('limpid-core', { exitCode: 0, stdout: '/cache/claude-page.md\n', stderr: '' })
   state.missing = new Set(['limpid'])
   engine(on, state)
   await $.session.start({ cwd: '/work/project', surface: 'terminal', isInteractive: true })
@@ -196,8 +196,8 @@ test('should open the page from ~/.local/bin when /read runs and limpid is not o
   const runs = limpidRuns(state)
   expect(runs.map(run => run.argv)).toEqual([
     ['limpid-core', 'claude', '2'],
-    ['/home/test/.local/bin/limpid', '--source-backed', '/cache/claude-page.html'],
+    ['/home/test/.local/bin/limpid', '--source-backed', '/cache/claude-page.md'],
   ])
   expect(JSON.parse(runs[0]!.stdin ?? '{}').cwd).toBeUndefined()
-  expect(JSON.stringify(result)).toContain('/cache/claude-page.html')
+  expect(JSON.stringify(result)).toContain('/cache/claude-page.md')
 })

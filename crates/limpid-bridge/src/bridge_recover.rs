@@ -13,7 +13,7 @@
 //! reopened under a new login is a new import with its own copy.
 
 use crate::bridge_import::{SyncState, replies_digest};
-use limpid_core::replies::{AgentReplies, compose_message, sidecar_path};
+use limpid_shared::replies::{AgentReplies, compose_message, sidecar_path};
 use std::path::{Path, PathBuf};
 
 /// One imported page whose local feedback the sender does not hold.
@@ -88,7 +88,7 @@ fn read_entry(meta_path: &Path, stem: &str, cache: &Path) -> Result<Option<Unsen
         return Ok(None);
     };
     let markdown = cache.join(format!("{stem}.md"));
-    let sidecar = sidecar_path(&cache.join(format!("{stem}.html")));
+    let sidecar = sidecar_path(&markdown);
     let replies =
         AgentReplies::load(&sidecar).map_err(|error| format!("{}: {error}", sidecar.display()))?;
     let sync_path = markdown.with_extension("sync.json");
@@ -221,7 +221,7 @@ mod tests {
         };
         std::fs::write(cache.join(format!("{stem}.md")), "# T\n").unwrap();
         set(local)
-            .save(&sidecar_path(&cache.join(format!("{stem}.html"))))
+            .save(&sidecar_path(&cache.join(format!("{stem}.md"))))
             .unwrap();
         let sync = SyncState {
             revision: 1,
@@ -236,7 +236,7 @@ mod tests {
             cache.join(format!("{stem}.meta.json")),
             serde_json::json!({
                 "title": "T",
-                "remote": {"route": "r1", "session": "s1", "remote_path": "/home/u/p.html"}
+                "remote": {"route": "r1", "session": "s1", "remote_path": "/home/u/p.md"}
             })
             .to_string(),
         )
@@ -310,7 +310,7 @@ mod tests {
         page(&cache, "remote-a", &[("q1", "x")], None);
         let listing = run(&[], &cache).unwrap();
         assert!(
-            listing.contains("remote-a") && listing.contains("/home/u/p.html"),
+            listing.contains("remote-a") && listing.contains("/home/u/p.md"),
             "{listing}"
         );
         assert!(

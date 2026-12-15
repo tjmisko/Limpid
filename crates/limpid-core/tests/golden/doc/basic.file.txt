@@ -1,0 +1,38 @@
+title: Some("Golden page")
+toc:
+  h1 "Hello" id="hello"
+  h2 "Questions" id="questions"
+fields:
+  "q1" in block 3
+blocks:
+  [0] heading level=1 id="hello" anchor="hello" @ 28..36 "# Hello\n"
+    text "Hello"
+  [1] paragraph @ 37..65 "A **bold** line with $x^2$.\n"
+    text "A "
+    strong
+      text "bold"
+    text " line with "
+    math latex="x^2" hash=f6cf45506140c18d
+    text "."
+  [2] heading level=2 id="questions" anchor="questions" @ 66..79 "## Questions\n"
+    text "Questions"
+  [3] field id="q1" anchor="q1" @ 80..129 "1. Choose a database?\n   - SQLite\n   - Postgres\n\n"
+    prompt
+      text "Choose a database?"
+    option
+      text "SQLite"
+    option
+      text "Postgres"
+  [4] table align=[None, None] @ 129..159 "| A | B |\n|---|---|\n| x | y |\n"
+    head
+      cell
+        text "A"
+      cell
+        text "B"
+    row
+      cell
+        text "x"
+      cell
+        text "y"
+  [5] code lang=Some("rust") text="fn main() {}\n" @ 160..184 "```rust\nfn main() {}\n```"
+  [6] html "\n" @ 186..212 "<script>alert(1)</script>\n"

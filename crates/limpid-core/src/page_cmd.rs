@@ -1,8 +1,8 @@
 use limpid_core::{
     doc::{self, Block, BlockKind},
+    page_meta::is_agent_page,
     paths::Paths,
-    replies::{self, CheckedDelivery},
-    transport::{Handoff, Scheme},
+    replies::{self, CheckedDelivery, FeedbackPage},
 };
 use limpid_platform::ipc;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ pub fn run(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn Err
             no_file(rest)?;
             println!("{}", serde_json::to_string(&page.blocks()?)?);
         }
-        // Pending edits, as page.js sends them: {replies, comments, deletions}.
+        // Pending edits: {replies, comments, deletions}.
         "save" => {
             let value: Value = serde_json::from_str(&read_file(rest)?)?;
             println!("{}", serde_json::to_string(&save(&mut page, &value)?)?);
@@ -105,7 +105,7 @@ fn no_file(args: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
 
 fn save(page: &mut Page, value: &Value) -> Result<Value, Box<dyn Error>> {
     let old = replies::saved_replies(&page.request)?.comments;
-    replies::save_pending(&page.paths, &mut page.request, value)?;
+    replies::save_pending(&mut page.request, value)?;
     let new = replies::saved_replies(&page.request)?.comments;
     let mut mapping = Map::new();
     let mut used = BTreeSet::new();
@@ -310,7 +310,7 @@ fn close(page: &mut Page) -> Result<(), Box<dyn Error>> {
 
 struct Page {
     paths: Paths,
-    request: Handoff,
+    request: FeedbackPage,
     markdown: PathBuf,
     mode: doc::Mode,
     title: String,
@@ -318,7 +318,7 @@ struct Page {
 }
 
 impl Page {
-    /// An agent page (`X.md` or `X.html` beside `X.meta.json`) or a Markdown file.
+    /// An agent page (`X.md` beside `X.meta.json`) or a Markdown file.
     /// Agent pages keep feedback in `X.replies.json`, as the native viewer does.
     #[cfg(test)]
     fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
@@ -327,7 +327,7 @@ impl Page {
 
     fn open_with_paths(paths: &Paths, path: &Path) -> Result<Self, Box<dyn Error>> {
         let meta_path = path.with_extension("meta.json");
-        if meta_path.exists() {
+        if is_agent_page(path) {
             let meta: Value = serde_json::from_slice(&std::fs::read(&meta_path)?)?;
             let title = meta
                 .get("title")
@@ -335,11 +335,10 @@ impl Page {
                 .filter(|title| !title.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| stem(path));
-            let markdown = path.with_extension("md");
             return Ok(Self {
                 paths: paths.clone(),
-                request: handoff(markdown.clone(), None),
-                markdown,
+                request: FeedbackPage::with_sidecar(path.to_path_buf()),
+                markdown: path.to_path_buf(),
                 mode: doc::Mode::Agent,
                 title,
                 agent: true,
@@ -350,7 +349,7 @@ impl Page {
         }
         let source = std::fs::canonicalize(path)?;
         let text = std::fs::read_to_string(&source)?;
-        let request = handoff(source.clone(), Some((source.clone(), &text)));
+        let request = file_page(source.clone(), &text);
         Ok(Self {
             paths: paths.clone(),
             request,
@@ -484,19 +483,11 @@ fn anchor_lines(blocks: &[Value], stops: &[usize], start: usize, end: usize) -> 
     inside.unwrap_or(before)
 }
 
-fn handoff(path: PathBuf, source: Option<(PathBuf, &str)>) -> Handoff {
-    let (source, hash) = match source {
-        Some((path, text)) => (Some(path), Some(replies::source_hash(text.as_bytes()))),
-        None => (None, None),
-    };
-    Handoff {
+fn file_page(path: PathBuf, text: &str) -> FeedbackPage {
+    FeedbackPage {
+        source: Some(path.clone()),
+        source_hash: Some(replies::source_hash(text.as_bytes())),
         path,
-        theme: Scheme::Dark,
-        source_backed: source.is_some(),
-        source,
-        source_hash: hash,
-        args: Vec::new(),
-        cwd: None,
     }
 }
 
@@ -714,6 +705,8 @@ mod tests {
             while !done.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // macOS hands the listener's mode to the stream.
+                        stream.set_nonblocking(false).unwrap();
                         let mut line = String::new();
                         BufReader::new(stream.try_clone().unwrap())
                             .read_line(&mut line)

@@ -456,7 +456,7 @@ mod tests {
 
     fn sample_show() -> Show {
         Show {
-            page: "/home/me/pages/claude-1.html".into(),
+            page: "/home/me/pages/claude-1.md".into(),
             title: "Plan".into(),
             agent: "claude".into(),
             session: "abc-123".into(),
@@ -643,7 +643,7 @@ mod tests {
             r#"{"agent":"claude","session_id":"abc-123","title":"T"}"#,
         )
         .unwrap();
-        let identity = page_identity(&dir.0.join("claude-1.html"));
+        let identity = page_identity(&dir.0.join("claude-1.md"));
         assert_eq!(identity, ("claude".into(), "abc-123".into()));
     }
 
@@ -666,7 +666,7 @@ mod tests {
     fn should_give_two_windows_distinct_ids_and_their_own_show_when_both_open() {
         let dir = Scratch::new("two");
         let (socket, path) = receiver(&dir, "e.sock");
-        let page = dir.0.join("claude-1.html");
+        let page = dir.0.join("claude-1.md");
         fs::write(
             dir.0.join("claude-1.meta.json"),
             r#"{"agent":"claude","session_id":"s-1"}"#,

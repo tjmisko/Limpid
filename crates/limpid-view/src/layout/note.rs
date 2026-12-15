@@ -1,5 +1,5 @@
-//! The Markdown subset comment and reply bodies show (`renderCommentMarkdown`
-//! in `page.js`): inline code, links, bold, italic, strikethrough, and
+//! The Markdown subset comment and reply bodies show: inline code, links,
+//! bold, italic, strikethrough, and
 //! bulleted and numbered lists. Anything else stays literal.
 
 use limpid_core::doc::Inline;

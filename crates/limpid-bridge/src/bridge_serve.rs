@@ -21,7 +21,7 @@ use crate::{
     bridge_import::{Importer, LauncherOpener},
     bridge_push::PushService,
 };
-use limpid_core::{paths::Paths, transport::Scheme};
+use limpid_shared::{paths::Paths, transport::Scheme};
 use std::{
     ffi::OsString,
     io::ErrorKind,

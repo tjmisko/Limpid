@@ -11,7 +11,6 @@ blake3 = "1.8.7"
 libloading = "0.8.9"
 mitex = "0.2.4"
 pulldown-cmark.workspace = true
-pulldown-latex = "0.8.0"
 rquickjs = "0.14.0"
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +19,7 @@ tree-sitter = "0.25.10"
 tree-sitter-highlight = "0.25.10"
 tree-sitter-language = "0.1.9"
 limpid-platform = { path = "../limpid-platform" }
+limpid-shared = { path = "../limpid-shared" }
 tree-sitter-c-sharp = { version = "0.23", optional = true }
 tree-sitter-javascript = { version = "0.25.0", optional = true }
 tree-sitter-typescript = { version = "0.23.2", optional = true }

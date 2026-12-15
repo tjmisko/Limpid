@@ -1,0 +1,21 @@
+title: Some("Math")
+toc:
+  h1 "Math" id="math"
+fields:
+blocks:
+  [0] heading level=1 id="math" anchor="math" @ 0..7 "# Math\n"
+    text "Math"
+  [1] paragraph @ 8..82 "Inline $a^2 + b^2 = c^2$" ... " so does $\\alpha$ here.\n"
+    text "Inline "
+    math latex="a^2 + b^2 = c^2" hash=07ba40f361748998
+    text " sits on the baseline, and so does "
+    math latex="\\alpha" hash=191a4fc0561c9318
+    text " here."
+  [2] math latex="\n\\int_0^1 x^2\\,dx = \\frac13\n" hash=862345b6f016ea50 @ 83..116 "$$\n\\int_0^1 x^2\\,dx = \\frac13\n$$\n"
+  [3] paragraph @ 117..167 "A formula that was never typeset stays as source:\n"
+    text "A formula that was never typeset stays as source:"
+  [4] math latex="\n\\neverTypesetMacroZ9 + 1\n" hash=47f4277b1bc88b4f @ 168..199 "$$\n\\neverTypesetMacroZ9 + 1\n$$\n"
+  [5] paragraph @ 200..251 "An unset inline $\\neverTypesetInlineZ9$ stays too.\n"
+    text "An unset inline "
+    math latex="\\neverTypesetInlineZ9" hash=e2aacdb4b7c0976e
+    text " stays too."

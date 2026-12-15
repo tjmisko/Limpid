@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use limpid_core::transport::{Handoff, Scheme, view_socket_path};
+use limpid_shared::transport::{Handoff, Scheme, view_socket_path};
 use std::{
     fs,
     io::{Read, Write},
@@ -83,7 +83,7 @@ fn markdown_open_hands_the_file_to_the_view() {
     assert_eq!(request.path, source.canonicalize().unwrap());
     assert_eq!(
         request.source_hash.as_deref(),
-        Some(limpid_core::replies::source_hash(&fs::read(&source).unwrap()).as_str())
+        Some(limpid_shared::replies::source_hash(&fs::read(&source).unwrap()).as_str())
     );
 
     fs::remove_dir_all(directory).unwrap();
@@ -232,32 +232,18 @@ fn should_refuse_a_directory_among_several_targets() {
 }
 
 #[test]
-fn should_refuse_a_directory_with_out() {
-    let directory = scratch_dir("dir-out");
+fn should_refuse_out_as_an_unknown_option_when_it_is_given() {
     let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .args(["--out", "/dev/null", "."])
-        .current_dir(&directory)
+        .args(["--out", "x", "a.md"])
         .output()
         .unwrap();
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("directory"), "{stderr}");
-    fs::remove_dir_all(directory).unwrap();
+    assert!(stderr.contains("unknown option: --out"), "{stderr}");
 }
 
 #[test]
-fn should_refuse_several_targets_with_out() {
-    let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .args(["--out", "/dev/null", "a.md", "b.md"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--out takes one target"), "{stderr}");
-}
-
-#[test]
-fn agent_page_with_a_markdown_sidecar_opens_the_sidecar_in_the_view() {
+fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
     let directory = std::path::Path::new("/tmp")
         .canonicalize()
         .unwrap()
@@ -267,10 +253,13 @@ fn agent_page_with_a_markdown_sidecar_opens_the_sidecar_in_the_view() {
             std::thread::current().id()
         ));
     fs::create_dir_all(&directory).unwrap();
-    let page = directory.join("claude-abc.html");
-    fs::write(&page, "<!doctype html><p>page</p>").unwrap();
-    fs::write(directory.join("claude-abc.md"), "# Answer\n").unwrap();
-    fs::write(directory.join("claude-abc.meta.json"), "{}").unwrap();
+    let page = directory.join("claude-abc.md");
+    fs::write(&page, "# Answer\n").unwrap();
+    fs::write(
+        directory.join("claude-abc.meta.json"),
+        r#"{"agent":"claude"}"#,
+    )
+    .unwrap();
     let receiver = receive_view_handoff(&directory, Scheme::Dark);
     let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
         .arg("--source-backed")
@@ -342,13 +331,13 @@ fn should_reject_the_viewer_flag_when_there_is_only_one_viewer() {
 }
 
 #[test]
-fn should_refuse_plain_html_and_point_at_a_browser_when_it_has_no_markdown_beside_it() {
+fn should_refuse_html_and_point_at_a_browser_even_when_an_agent_page_is_beside_it() {
     for name in ["page.html", "page.htm", "PAGE.HTML"] {
         let directory = scratch_dir("plain-html");
         let page = directory.join(name);
         fs::write(&page, "<!doctype html><p>x</p>").unwrap();
-        // Markdown beside it without a meta file is an export, not an agent page.
         fs::write(page.with_extension("md"), "# x\n").unwrap();
+        fs::write(page.with_extension("meta.json"), r#"{"agent":"claude"}"#).unwrap();
         for flags in [&[][..], &["--source-backed"], &["--separate"]] {
             let output = run_limpid_isolated(
                 &directory,
@@ -358,7 +347,7 @@ fn should_refuse_plain_html_and_point_at_a_browser_when_it_has_no_markdown_besid
             assert_eq!(output.status.code(), Some(1), "{name} {flags:?}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                "limpid: Limpid reads Markdown and agent pages; open HTML files in a browser\n",
+                "limpid: Limpid reads Markdown; open HTML files in a browser\n",
                 "{name} {flags:?}"
             );
         }
@@ -415,72 +404,6 @@ fn should_ignore_a_leftover_viewer_variable_when_opening_markdown() {
 }
 
 #[test]
-fn export_writes_self_contained_page_without_a_display() {
-    let directory = std::path::Path::new("/tmp")
-        .canonicalize()
-        .unwrap()
-        .join(format!(
-            "limpid-export-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-    fs::create_dir_all(&directory).unwrap();
-    let source = directory.join("notes.md");
-    let output_path = directory.join("export.html");
-    fs::write(&source, "# Exported page\n\nSome text.\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg(&output_path)
-        .arg(&source)
-        .env(limpid_platform::dirs::CONFIG_HOME, &directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let html = fs::read_to_string(&output_path).unwrap();
-    assert!(html.contains("Exported page"));
-    assert!(html.contains("<style>"));
-    assert!(html.contains("<script>"));
-    assert!(!html.contains("href=\"assets/"));
-
-    let existing = directory.join("existing.html");
-    let copied = directory.join("copied.html");
-    fs::write(&existing, "<!doctype html><title>Existing</title>").unwrap();
-    let copy = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg(&copied)
-        .arg(&existing)
-        .env(limpid_platform::dirs::CONFIG_HOME, &directory)
-        .output()
-        .unwrap();
-    assert!(copy.status.success());
-    assert_eq!(fs::read(&copied).unwrap(), fs::read(&existing).unwrap());
-
-    let piped = directory.join("piped.html");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg(&piped)
-        .arg("-")
-        .env(limpid_platform::dirs::CONFIG_HOME, &directory)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"# Piped page\n")
-        .unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
-    assert!(fs::read_to_string(&piped).unwrap().contains("Piped page"));
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
 fn missing_markdown_fails_fast() {
     let directory = std::path::Path::new("/tmp")
         .canonicalize()
@@ -488,8 +411,6 @@ fn missing_markdown_fails_fast() {
         .join(format!("limpid-missing-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg(directory.join("out.html"))
         .arg(directory.join("nope.md"))
         .env(limpid_platform::dirs::CONFIG_HOME, &directory)
         .env(limpid_platform::dirs::CACHE_HOME, &directory)
@@ -502,18 +423,7 @@ fn missing_markdown_fails_fast() {
 }
 
 #[test]
-fn missing_export_target_and_help_report_usage() {
-    let missing = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg("out.html")
-        .output()
-        .unwrap();
-    assert!(!missing.status.success());
-    assert!(
-        String::from_utf8_lossy(&missing.stderr).contains("usage"),
-        "{}",
-        String::from_utf8_lossy(&missing.stderr)
-    );
+fn should_print_usage_when_help_is_asked_for() {
     let help = Command::new(env!("CARGO_BIN_EXE_limpid"))
         .arg("--help")
         .output()
@@ -596,28 +506,6 @@ fn opening_markdown_starts_the_view_and_its_socket_when_a_display_exists() {
 }
 
 #[test]
-fn should_export_an_htm_page_untouched_when_given_one() {
-    let directory = std::path::Path::new("/tmp")
-        .canonicalize()
-        .unwrap()
-        .join(format!("limpid-htm-out-{}", std::process::id()));
-    fs::create_dir_all(&directory).unwrap();
-    let page = directory.join("page.htm");
-    let out = directory.join("copy.html");
-    fs::write(&page, "<p>raw page</p>").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
-        .arg("--out")
-        .arg(&out)
-        .arg(&page)
-        .env(limpid_platform::dirs::CONFIG_HOME, &directory)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(fs::read_to_string(&out).unwrap(), "<p>raw page</p>");
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
 fn should_prune_old_stdin_pages_when_more_than_fifty_exist() {
     let directory = std::path::Path::new("/tmp")
         .canonicalize()
@@ -660,7 +548,7 @@ fn should_prune_old_stdin_pages_when_more_than_fifty_exist() {
 
 /// A one-turn index as `limpid-core claude-index` writes it.
 fn write_turn_index(path: &Path) {
-    let index = limpid_core::turn_index::TurnIndex {
+    let index = limpid_shared::turn_index::TurnIndex {
         agent: "claude".into(),
         session_id: Some("session-1".into()),
         model: None,
@@ -668,7 +556,7 @@ fn write_turn_index(path: &Path) {
         cwd: None,
         source: None,
         created_at: "2026-11-28T21:04:11Z".into(),
-        turns: vec![limpid_core::turn_index::IndexedTurn {
+        turns: vec![limpid_shared::turn_index::IndexedTurn {
             rel: 0,
             ordinal: 1,
             at: None,
@@ -787,12 +675,11 @@ fn should_reject_turns_combined_with_a_file_target() {
 }
 
 #[test]
-fn should_reject_turns_combined_with_separate_or_out_or_given_twice() {
+fn should_reject_turns_combined_with_separate_or_given_twice() {
     let directory = scratch_dir("turns-conflicts");
     write_turn_index(&directory.join("index.json"));
     for (args, expected) in [
         (&["--turns", "index.json", "--separate"][..], "--separate"),
-        (&["--out", "page.html", "--turns", "index.json"], "--out"),
         (
             &["--turns", "index.json", "--turns", "index.json"],
             "one turn index",
@@ -804,7 +691,6 @@ fn should_reject_turns_combined_with_separate_or_out_or_given_twice() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
-    assert!(!directory.join("page.html").exists());
     fs::remove_dir_all(directory).unwrap();
 }
 

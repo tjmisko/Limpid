@@ -137,14 +137,13 @@ limpid                         # pick a recent page in a new window
 limpid .                       # pick a page under this directory, and only there
 limpid a.md b.md c.md          # open a.md; :n and :N step through the rest
 cat response.md | limpid -
-limpid --out response.html response.md
 limpid --separate notes.md
 ```
 
-Markdown files, standard input and agent pages open in the viewer. An HTML
-page that sits beside the `.md` and `.meta.json` that `limpid-core <agent>`
-writes is an agent page: Limpid opens its Markdown. Any other `.html` file is
-refused with a message; open it in a browser.
+Markdown files, standard input and agent pages open in the viewer. An agent
+page is a `.md` with the `.meta.json` that `limpid-core <agent>` writes beside
+it: your comments and replies are saved next to it, not in it. An `.html` file
+is refused with a message; open it in a browser.
 
 Open files are watched: save the file and the page reloads in place, keeping
 your place by the block at the top of the window.
@@ -168,9 +167,8 @@ picker over that directory alone. `:cd DIR` moves the window (`:cd` alone goes h
 command names and the paths of `:e`, `:argadd`, `:argdelete` and `:cd`: first as
 far as the matches agree, then through each in turn (`Shift-Tab` backwards). `/`
 after a completed directory accepts it, so the next `Tab` looks inside.
-`--out` writes a
-self-contained HTML page without opening a window. A running viewer shares one
-process among its windows; `--separate` opens a dedicated process. `--dark`
+
+A running viewer shares one process among its windows; `--separate` opens a dedicated process. `--dark`
 and `--light` select separate viewers. The viewer listens on
 `limpid-view-<scheme>.sock` in `$XDG_RUNTIME_DIR`.
 
@@ -203,8 +201,7 @@ Install it with `limpid setup codex`, then review the handler in Codex's
 `/hooks` interface. `limpid setup pi` installs the pi extension.
 The core reader also accepts `limpid-core claude [spec]` and `limpid-core pi [spec]`, with their
 transcript data as JSON on stdin. Each prints a cached page path that can be
-passed to `limpid`, and writes the Markdown it rendered from beside it as
-`<page>.md`.
+passed to `limpid`.
 
 Turn specs include `0`, `3`, `0..2`, `1..=3`, `2..`, `..4`, and `..`.
 
@@ -409,7 +406,7 @@ The format of those events is in [EVENTS.md](EVENTS.md).
 
 Run `limpid-core grammars list` to see the catalog and installed grammars, or
 `limpid-core grammars sync` after changing the grammar list. Missing grammars
-render as plain escaped code. `limpid-core instructions` prints the one-line
+show as plain code. `limpid-core instructions` prints the one-line
 question convention for agent instruction files.
 
 ## Development
@@ -421,15 +418,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The Rust workspace is in `crates/`: `limpid-core` (parsing, the document
 model, math, replies), `limpid-view` (the native viewer), `limpid` (the
-command) and `limpid-platform` (directories, sockets and the clipboard on
-macOS and Linux). Tests that
-open a window set `LIMPID_WINDOW_CLASS=limpid-test`, so a compositor rule can
+command), `limpid-shared` (what these three and the bridge have in common),
+`limpid-bridge` (pages over SSH) and `limpid-platform` (directories, sockets
+and the clipboard on macOS and Linux). Tests that open a window set `LIMPID_WINDOW_CLASS=limpid-test`, so a compositor rule can
 keep them off your desktop, and skip themselves without a display.
 `limpid-view --snapshot WxH --out FILE.png FILE.md` paints a page to a PNG
 without a display. `catalog.toml` pins grammar sources, and `vendor/` holds the
-MathJax bundle the math helper falls back to, and the Mermaid and CodeMirror
-bundles that only the cached HTML pages refer to, with license notices. The only JavaScript left is the thin pi and Claude Code integration
-wrappers, which run inside those agents and shell out to the binaries.
+MathJax bundle the math helper falls back to, with its license notices. The
+only other JavaScript is the thin pi and Claude Code integration wrappers,
+which run inside those agents and shell out to the binaries.
 
 ## License
 

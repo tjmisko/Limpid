@@ -1,7 +1,7 @@
 {
   "name": "limpid",
   "version": "0.1.0",
-  "description": "Render AI-agent conversation turns as a styled HTML page",
+  "description": "Render AI-agent conversation turns in the Limpid viewer",
   "type": "module",
   "license": "MIT",
   "author": "Tristan Misko",

@@ -1,0 +1,29 @@
+title: Some("Sample document")
+toc:
+  h1 "Sample document" id="sample-document"
+  h2 "Code" id="code"
+  h2 "More text" id="more-text"
+fields:
+blocks:
+  [0] heading level=1 id="sample-document" anchor="sample-document" @ 0..18 "# Sample document\n"
+    text "Sample document"
+  [1] paragraph @ 19..191 "A paragraph of ordinary " ... "and\nthe content column.\n"
+    text "A paragraph of ordinary prose that is long enough to wrap across several"
+    soft-break
+    text "lines in a narrow window, so the snapshot exercises line breaking, shaping and"
+    soft-break
+    text "the content column."
+  [2] heading level=2 id="code" anchor="code" @ 192..200 "## Code\n"
+    text "Code"
+  [3] code lang=Some("rust") text="fn main() {\n    println!(\"hello, limpid\");\n}\n" @ 201..257 "```rust\nfn main() {\n    println!(\"hello, limpid\");\n}\n```"
+  [4] heading level=2 id="more-text" anchor="more-text" @ 259..272 "## More text\n"
+    text "More text"
+  [5] paragraph @ 273..384 "Another paragraph follow" ... "y the placeholder page.\n"
+    text "Another paragraph follows, with "
+    code "inline code"
+    text " and "
+    strong
+      text "bold"
+    text " markers left as"
+    soft-break
+    text "plain text by the placeholder page."

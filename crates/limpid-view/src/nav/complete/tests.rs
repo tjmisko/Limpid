@@ -406,8 +406,9 @@ fn should_offer_directories_and_openable_files_first_things_first() {
     let fake = work(&[
         "b.md",
         "a.txt",
+        "c.html",
         "Zeta/",
-        "A.HTML",
+        "A.MD",
         "alpha/",
         ".hidden.md",
         ".git/",
@@ -416,7 +417,7 @@ fn should_offer_directories_and_openable_files_first_things_first() {
     for word in ["e", "edit", "arga", "argadd", "argd", "argdelete"] {
         assert_eq!(
             names_for(&format!("{word} "), &fake, &base()),
-            ["alpha/", "Zeta/", "A.HTML", "b.md"],
+            ["alpha/", "Zeta/", "A.MD", "b.md"],
             "{word}"
         );
     }

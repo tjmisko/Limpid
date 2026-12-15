@@ -1,0 +1,8 @@
+title: Some("🚀")
+toc:
+  h1 "🚀" id="section"
+fields:
+blocks:
+  [0] heading level=1 id="section" anchor="section" @ 0..8 "# 🚀\r\n"
+    text "🚀"
+  [1] code lang=Some("unknown") text="<script>alert(1)</script>" @ 10..47 "```unknown\r\n<script>alert(1)</script>"

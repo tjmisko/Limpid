@@ -5,8 +5,8 @@
 
 use crate::{
     agent_page::{self, PageSession},
-    codex::Turn,
     paths::Paths,
+    turn::Turn,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -114,12 +114,7 @@ impl TurnIndex {
     /// Write the page for the turn at `rel` from the snapshot, with the
     /// index's session, socket and working directory in its meta. Does not
     /// prune; call [`agent_page::prune_pages`] after.
-    pub fn write_turn_page(
-        &self,
-        rel: usize,
-        headings: &[String],
-        paths: &Paths,
-    ) -> Result<PathBuf, Box<dyn Error>> {
+    pub fn write_turn_page(&self, rel: usize, paths: &Paths) -> Result<PathBuf, Box<dyn Error>> {
         if rel >= self.turns.len() {
             return Err(format!(
                 "turn {rel} is not in the index (only {} turns)",
@@ -132,13 +127,11 @@ impl TurnIndex {
             &rel.to_string(),
             PageSession {
                 agent: &self.agent,
-                model: self.model.as_deref(),
                 session_id: self.session_id.clone(),
                 source: self.source.clone(),
                 feedback_sock: self.feedback_sock.clone(),
                 cwd: self.cwd.clone(),
             },
-            headings,
             paths,
         )
     }
@@ -282,11 +275,11 @@ mod tests {
         // The session moves on after the index is written.
         live.push(turn("p3", "a newer answer", Some("t3")));
         let picked = index.turns.iter().find(|row| row.ordinal == 2).unwrap();
-        let page = index.write_turn_page(picked.rel, &[], &paths).unwrap();
+        let page = index.write_turn_page(picked.rel, &paths).unwrap();
         let markdown = std::fs::read_to_string(page.with_extension("md")).unwrap();
         assert_eq!(markdown, "the answer I picked");
         assert_eq!(index.snapshot(), live[..2]);
-        let error = index.write_turn_page(2, &[], &paths).unwrap_err();
+        let error = index.write_turn_page(2, &paths).unwrap_err();
         assert!(error.to_string().contains("not in the index"), "{error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -303,7 +296,7 @@ mod tests {
             turn("p2", "Second *answer*", Some("2026-11-28T11:00:00.000Z")),
             turn("p3", "third", Some("2026-11-28T12:00:00.000Z")),
         ]);
-        let page = index.write_turn_page(1, &[], &paths).unwrap();
+        let page = index.write_turn_page(1, &paths).unwrap();
         let meta: agent_page::PageMeta =
             serde_json::from_slice(&std::fs::read(page.with_extension("meta.json")).unwrap())
                 .unwrap();
@@ -335,17 +328,18 @@ mod tests {
             .unwrap()
             .set_times(FileTimes::new().set_modified(base))
             .unwrap();
-        let mut newest = cache.join("claude-none.html");
+        let mut newest = cache.join("claude-none.md");
         for number in 0..=agent_page::KEEP_AGENT_PAGES as u64 {
-            newest = cache.join(format!("claude-{number:04}.html"));
+            newest = cache.join(format!("claude-{number:04}.md"));
             File::create(&newest).unwrap();
+            std::fs::write(newest.with_extension("meta.json"), r#"{"agent":"claude"}"#).unwrap();
             File::open(&newest)
                 .unwrap()
                 .set_times(FileTimes::new().set_modified(base + Duration::from_secs(1 + number)))
                 .unwrap();
         }
         agent_page::prune_pages(&cache, &newest).unwrap();
-        assert!(!cache.join("claude-0000.html").exists());
+        assert!(!cache.join("claude-0000.md").exists());
         assert!(index_file.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }

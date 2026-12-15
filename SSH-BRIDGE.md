@@ -125,7 +125,7 @@ Recovery does not move an agent between clients. A page reopened with `/read`
 in a new login is a new import: it starts from the remote's copy, so edits
 that only exist in the old import are not merged in; use `--text` for them.
 Feedback that reached the remote but was never submitted is read by the agent
-with `limpid-core feedback <page.html>` as usual.
+with `limpid-core feedback <page.md>` as usual.
 
 ## Timeouts
 

@@ -12,7 +12,7 @@
 //! `remote` object, which makes delivery refuse to run.
 
 use crate::bridge::{OpenPage, PageSink};
-use limpid_core::{
+use limpid_shared::{
     agent_page,
     replies::{AgentReplies, sidecar_path, valid_question_id},
     transport::{Handoff, Scheme},
@@ -47,9 +47,6 @@ pub struct RemoteOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
     pub markdown: PathBuf,
-    /// The `.html` path the existing launcher takes for an agent page. The
-    /// file need not exist; its siblings are what the launcher reads.
-    pub page: PathBuf,
     pub meta: PathBuf,
     pub sidecar: PathBuf,
 }
@@ -135,7 +132,7 @@ pub fn sync_path(imported: &Imported) -> PathBuf {
 /// A stable digest of a feedback set.
 pub fn replies_digest(replies: &AgentReplies) -> String {
     let bytes = serde_json::to_vec(replies).unwrap_or_default();
-    limpid_core::replies::source_hash(&bytes)
+    limpid_shared::replies::source_hash(&bytes)
 }
 
 impl SyncState {
@@ -148,7 +145,7 @@ impl SyncState {
     pub fn store(&self, imported: &Imported) -> Result<(), String> {
         let path = sync_path(imported);
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        limpid_core::replies::write_atomic(&path, &bytes)
+        limpid_shared::replies::write_atomic(&path, &bytes)
             .map_err(|error| format!("{}: {error}", path.display()))
     }
 }
@@ -170,9 +167,8 @@ pub fn import_page_with(
     let stem = stem_for(page);
     let imported = Imported {
         markdown: cache.join(format!("{stem}.md")),
-        page: cache.join(format!("{stem}.html")),
         meta: cache.join(format!("{stem}.meta.json")),
-        sidecar: sidecar_path(&cache.join(format!("{stem}.html"))),
+        sidecar: sidecar_path(&cache.join(format!("{stem}.md"))),
     };
     // The sidecar is keyed by the page stem, as for a local agent page.
     let origin = RemoteOrigin {
@@ -245,7 +241,7 @@ pub trait Opener: Send + Sync + 'static {
 /// How long the launcher may take before it is killed.
 pub const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Opens through the existing launcher: `limpid <page.html>`,
+/// Opens through the existing launcher: `limpid <page.md>`,
 /// which starts the viewer when it is not running. A launcher that outlives
 /// `timeout` is killed and the open fails.
 pub struct LauncherOpener {
@@ -279,7 +275,7 @@ impl LauncherOpener {
         let stderr = std::fs::File::create(errors).map_err(|error| format!("{name}: {error}"))?;
         let mut child = Command::new(&self.program)
             .arg(theme_flag(theme))
-            .arg(&imported.page)
+            .arg(&imported.markdown)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(stderr)

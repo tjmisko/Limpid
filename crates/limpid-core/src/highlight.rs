@@ -1,4 +1,4 @@
-use crate::{doc::HlSpan, grammars, paths::Paths, render::escape_html};
+use crate::{doc::HlSpan, grammars, paths::Paths};
 use libloading::Library;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -103,25 +103,6 @@ impl Highlighter {
             classes: Vec::new(),
             configured_count: 0,
         }
-    }
-
-    pub fn render(&mut self, language: &str, source: &str) -> String {
-        let Some(steps) = self.run(language, source) else {
-            return escape_html(source);
-        };
-        let mut html = String::new();
-        for step in steps {
-            match step {
-                Step::Source(range) => html.push_str(&escape_html(&source[range])),
-                Step::Open(class) => {
-                    html.push_str("<span class=\"hl-");
-                    html.push_str(&self.classes[class]);
-                    html.push_str("\">");
-                }
-                Step::Close => html.push_str("</span>"),
-            }
-        }
-        html
     }
 
     /// See [`highlight_spans`].
@@ -383,14 +364,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_grammar_and_unknown_fence_are_escaped() {
+    fn should_give_no_spans_when_the_grammar_is_missing_or_the_fence_unknown() {
         let mut highlighter = Highlighter::new();
-        assert_eq!(
-            highlighter.render("unknown-language", "<script>"),
-            "&lt;script&gt;"
-        );
+        assert!(highlighter.spans("unknown-language", "<script>").is_empty());
         highlighter.directory = None;
-        assert_eq!(highlighter.render("rust", "<script>"), "&lt;script&gt;");
+        #[cfg(not(feature = "builtin-grammars"))]
+        assert!(highlighter.spans("python", "print('hi')").is_empty());
     }
 
     const BUILTIN_SAMPLES: [(&str, &str); 8] = [
@@ -411,8 +390,8 @@ mod tests {
         highlighter.directory = None;
         highlighter.enabled = None;
         for (language, source) in BUILTIN_SAMPLES {
-            let html = highlighter.render(language, source);
-            assert!(html.contains("hl-"), "{language}: {html}");
+            let spans = highlighter.spans(language, source);
+            assert!(!spans.is_empty(), "{language}");
         }
     }
 
@@ -423,8 +402,8 @@ mod tests {
         highlighter.directory = None;
         highlighter.enabled = None;
         for (language, source) in BUILTIN_SAMPLES {
-            let html = highlighter.render(language, source);
-            assert!(!html.contains("hl-"), "{language}: {html}");
+            let spans = highlighter.spans(language, source);
+            assert!(spans.is_empty(), "{language}: {spans:?}");
         }
     }
 
@@ -435,7 +414,7 @@ mod tests {
         fs::write(root.join("rust.so"), b"not a shared object").unwrap();
         let mut highlighter = Highlighter::new();
         highlighter.directory = Some(root.clone());
-        assert_eq!(highlighter.render("rust", "<script>"), "&lt;script&gt;");
+        assert!(highlighter.spans("rust", "fn main() {}").is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -448,22 +427,20 @@ mod tests {
             .as_ref()
             .is_some_and(|dir| dir.join("python.so").is_file())
         {
-            let html = highlighter.render("python", "print('hi')");
-            assert!(!html.contains("hl-"), "{html}");
+            let spans = highlighter.spans("python", "print('hi')");
+            assert!(spans.is_empty(), "{spans:?}");
         }
     }
 
     #[test]
-    fn installed_rust_grammar_highlights_without_losing_source() {
+    fn should_highlight_rust_by_its_alias_when_the_grammar_is_installed() {
         let mut highlighter = Highlighter::new();
         let installed = highlighter
             .directory
             .as_ref()
             .is_some_and(|dir| dir.join("rust.so").is_file());
         if installed {
-            let html = highlighter.render("rs", "fn main() {}");
-            assert!(html.contains("hl-"), "{html}");
-            assert!(html.contains("main"), "{html}");
+            assert!(!highlighter.spans("rs", "fn main() {}").is_empty());
         }
     }
 
@@ -485,6 +462,15 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    fn assert_fn_keyword(highlighter: &mut Highlighter, language: &str, source: &str) {
+        let spans = highlighter.spans(language, source);
+        assert!(
+            spans.iter().any(|span| span.class == "keyword-function"
+                && source[span.range.clone()].ends_with("fn")),
+            "{spans:?}"
+        );
+    }
+
     #[test]
     fn rust_macro_body_is_highlighted_when_installed() {
         let mut highlighter = Highlighter::new();
@@ -495,10 +481,10 @@ mod tests {
         {
             return;
         }
-        let html = highlighter.render("rust", "macro_rules! make { () => { fn generated() {} }; }");
-        assert!(
-            html.contains("hl-keyword-function") && html.contains("fn</span>"),
-            "{html}"
+        assert_fn_keyword(
+            &mut highlighter,
+            "rust",
+            "macro_rules! make { () => { fn generated() {} }; }",
         );
     }
 
@@ -512,10 +498,6 @@ mod tests {
         {
             return;
         }
-        let html = highlighter.render("markdown", "```rust\nfn main() {}\n```");
-        assert!(
-            html.contains("hl-keyword-function") && html.contains("fn</span>"),
-            "{html}"
-        );
+        assert_fn_keyword(&mut highlighter, "markdown", "```rust\nfn main() {}\n```");
     }
 }

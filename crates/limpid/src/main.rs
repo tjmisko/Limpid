@@ -1,6 +1,6 @@
-use limpid_core::transport::{Handoff, Pick, Scheme, view_socket_path};
-use limpid_core::{paths::Paths, render, settings::Settings};
 use limpid_platform::ipc;
+use limpid_shared::transport::{Handoff, Pick, Scheme, view_socket_path};
+use limpid_shared::{page_meta::is_agent_page, paths::Paths};
 use std::{
     error::Error,
     ffi::OsStr,
@@ -28,13 +28,12 @@ const VIEWER: &str = "limpid-view";
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Stdin,
+    /// A Markdown file: replies and comments are written into it.
     Markdown(PathBuf),
-    /// An HTML page; `sidecar` is the Markdown an agent page was rendered
-    /// from, when it has one.
-    Html {
-        path: PathBuf,
-        sidecar: Option<PathBuf>,
-    },
+    /// An agent page, as `limpid-core <agent>` writes them: replies and
+    /// comments go to the sidecar beside it.
+    AgentPage(PathBuf),
+    Html(PathBuf),
 }
 
 impl Target {
@@ -42,13 +41,13 @@ impl Target {
         if target == Path::new("-") {
             return Self::Stdin;
         }
-        if !is_html_path(target) {
-            return Self::Markdown(target.to_path_buf());
+        if is_html_path(target) {
+            return Self::Html(target.to_path_buf());
         }
-        Self::Html {
-            path: target.to_path_buf(),
-            sidecar: agent_sidecar(target),
+        if is_agent_page(target) {
+            return Self::AgentPage(target.to_path_buf());
         }
+        Self::Markdown(target.to_path_buf())
     }
 }
 
@@ -61,18 +60,8 @@ fn is_html_path(path: &Path) -> bool {
         })
 }
 
-/// The Markdown beside an agent page: `<page>.md` next to `<page>.html` with
-/// a `<page>.meta.json`, as `limpid-core <agent>` writes them. An exported
-/// page that merely sits beside its source has no meta file and is plain HTML.
-fn agent_sidecar(page: &Path) -> Option<PathBuf> {
-    let markdown = page.with_extension("md");
-    let meta = page.with_extension("meta.json");
-    (markdown.is_file() && meta.is_file()).then_some(markdown)
-}
-
-/// limpid shows Markdown; an HTML file with no Markdown beside it is not a
-/// page it can open.
-const PLAIN_HTML: &str = "Limpid reads Markdown and agent pages; open HTML files in a browser";
+/// limpid shows Markdown and nothing else.
+const PLAIN_HTML: &str = "Limpid reads Markdown; open HTML files in a browser";
 
 /// `limpid bridge serve`: the long-lived local hub plain `ssh` logins forward to.
 fn paths() -> Paths {
@@ -134,14 +123,10 @@ fn open_through_bridge(
     target: &Target,
     route: &limpid_bridge::bridge_relay::RouteEnv,
 ) -> Result<(), Box<dyn Error>> {
-    let Target::Html {
-        path,
-        sidecar: Some(_),
-    } = target
-    else {
+    let Target::AgentPage(path) = target else {
         return Err(format!(
             "this login has a bridge to another machine through {}, which opens agent pages \
-             only; {target:?} is not one. Use --out FILE to render it here instead",
+             only; {target:?} is not one. Copy it to this machine to read it",
             route.socket.display()
         )
         .into());
@@ -176,7 +161,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         _ => {}
     }
     let mut args = arguments.into_iter();
-    let mut out = None;
     let mut target = None;
     let mut extra_targets = Vec::new();
     let mut turn_spec = None;
@@ -186,7 +170,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut turns = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--out") => out = Some(args.next().ok_or("--out requires a file path")?),
             Some("--watch") => {}
             Some("--turns") if turns.is_some() => {
                 return Err("--turns takes one turn index".into());
@@ -200,7 +183,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("--light") => scheme = Scheme::Light,
             Some("--help" | "-h") => {
                 println!(
-                    "Usage: limpid bridge serve [--dark|--light]\n       limpid recover [--cache DIR] [--text NAME]\n       limpid [--out FILE] [--watch] [--separate] [--source-backed] [--dark|--light] [<file.md | page.html | ->...]\n       limpid --turns INDEX [--dark|--light]\n       limpid setup claude|codex|pi [--check]\n       limpid with no target opens the recent-file picker; limpid DIR opens the picker over DIR alone; several targets open the first and fill the argument list (:args, :n, :N); --turns opens the picker over the responses in a turn index (limpid-core claude-index)"
+                    "Usage: limpid bridge serve [--dark|--light]\n       limpid recover [--cache DIR] [--text NAME]\n       limpid [--watch] [--separate] [--source-backed] [--dark|--light] [<file.md | ->...]\n       limpid --turns INDEX [--dark|--light]\n       limpid setup claude|codex|pi [--check]\n       limpid with no target opens the recent-file picker; limpid DIR opens the picker over DIR alone; several targets open the first and fill the argument list (:args, :n, :N); --turns opens the picker over the responses in a turn index (limpid-core claude-index)"
                 );
                 return Ok(());
             }
@@ -228,14 +211,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         if separate {
             return Err("--turns cannot be combined with --separate; use --help for usage".into());
         }
-        if out.is_some() {
-            return Err("--turns cannot be combined with --out; use --help for usage".into());
-        }
         return open_turn_picker(scheme, Path::new(&index));
     }
     let mut target = match target {
         Some(target) => target,
-        None if out.is_some() => return Err("missing target; use --help for usage".into()),
         // One window that shows the picker and becomes the page chosen.
         None if !separate && !bridged()? => {
             return open_picker(
@@ -254,9 +233,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     // `limpid DIR`: the picker over that directory and nothing else.
     if target != "codex" && Path::new(&target).is_dir() {
-        if out.is_some() {
-            return Err("--out takes a file, not a directory".into());
-        }
         if !extra_targets.is_empty() {
             return Err("a directory cannot be one of several targets".into());
         }
@@ -306,14 +282,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else {
         Vec::new()
     };
-    if several && out.is_some() {
-        return Err("--out takes one target".into());
-    }
     let classified = Target::classify(Path::new(&target));
-    if let Some(out) = out {
-        return export(&classified, Path::new(&out));
-    }
-    if matches!(classified, Target::Html { sidecar: None, .. }) {
+    if matches!(classified, Target::Html(_)) {
         return Err(PLAIN_HTML.into());
     }
     #[cfg(unix)]
@@ -324,7 +294,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return open_through_bridge(&classified, &route);
     }
     let source_backed =
-        generated || source_backed_flag || !matches!(classified, Target::Html { .. });
+        generated || source_backed_flag || !matches!(classified, Target::AgentPage(_));
     open(&Opening {
         target: classified,
         scheme,
@@ -352,36 +322,6 @@ fn argument_list(
             Ok(absolute.canonicalize().unwrap_or(absolute))
         })
         .collect()
-}
-
-/// `--out`: write the rendered HTML page and open nothing.
-fn export(target: &Target, out: &Path) -> Result<(), Box<dyn Error>> {
-    let html = match target {
-        Target::Html { path, .. } => std::fs::read_to_string(path)?,
-        Target::Stdin => {
-            let mut source = String::new();
-            std::io::stdin().read_to_string(&mut source)?;
-            render_markdown(&source)?
-        }
-        Target::Markdown(path) => render_markdown(&std::fs::read_to_string(path)?)?,
-    };
-    std::fs::write(out, html)?;
-    Ok(())
-}
-
-fn render_markdown(source: &str) -> Result<String, Box<dyn Error>> {
-    let paths = paths();
-    let settings = match paths.config_dir() {
-        Some(dir) => Settings::load_from(&dir)?,
-        None => Settings::default(),
-    };
-    let rendered = render::render_with_paths(
-        source,
-        render::RenderMode::File,
-        &settings.questions.headings,
-        &paths,
-    );
-    Ok(render::page_with_paths(&rendered, "", &paths))
 }
 
 struct Opening {
@@ -414,7 +354,7 @@ fn open(opening: &Opening) -> Result<(), Box<dyn Error>> {
     let socket = view_socket_path(&runtime, opening.scheme);
     let mut child = launch_viewer(&socket, opening.scheme)?;
     wait_socket(&socket, &mut child)?;
-    limpid_core::transport::send(&socket, &handoff)?;
+    limpid_shared::transport::send(&socket, &handoff)?;
     Ok(())
 }
 
@@ -433,7 +373,7 @@ fn open_picker(scheme: Scheme, request: &Pick) -> Result<(), Box<dyn Error>> {
     let socket = view_socket_path(&runtime, scheme);
     let mut child = launch_viewer(&socket, scheme)?;
     wait_socket(&socket, &mut child)?;
-    limpid_core::transport::send_pick(&socket, request)?;
+    limpid_shared::transport::send_pick(&socket, request)?;
     Ok(())
 }
 
@@ -441,7 +381,7 @@ fn open_picker(scheme: Scheme, request: &Pick) -> Result<(), Box<dyn Error>> {
 /// index. The index is read here first, so a missing or malformed file fails
 /// before any viewer is started.
 fn open_turn_picker(scheme: Scheme, index: &Path) -> Result<(), Box<dyn Error>> {
-    limpid_core::turn_index::TurnIndex::load(index)?;
+    limpid_shared::turn_index::TurnIndex::load(index)?;
     if bridged()? {
         return Err("--turns cannot open over the bridge to another machine".into());
     }
@@ -497,8 +437,7 @@ fn picked_path(bytes: &[u8]) -> Option<PathBuf> {
 }
 
 /// The native viewer reads the Markdown itself. A file named on the command
-/// line is its own source; an agent page opens its sidecar Markdown and keeps
-/// its replies beside it; standard input becomes a cached Markdown file.
+/// line is its own source; an agent page keeps its replies beside it; standard input becomes a cached Markdown file.
 fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
     let (path, source, source_hash) = match &opening.target {
         Target::Markdown(path) => {
@@ -507,16 +446,11 @@ fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
             (
                 path.clone(),
                 Some(path),
-                Some(limpid_core::replies::source_hash(&bytes)),
+                Some(limpid_shared::replies::source_hash(&bytes)),
             )
         }
-        Target::Html {
-            sidecar: Some(markdown),
-            ..
-        } => (markdown.canonicalize()?, None, None),
-        Target::Html { sidecar: None, .. } => {
-            return Err(PLAIN_HTML.into());
-        }
+        Target::AgentPage(path) => (path.canonicalize()?, None, None),
+        Target::Html(_) => return Err(PLAIN_HTML.into()),
         Target::Stdin => {
             let mut source = Vec::new();
             std::io::stdin().read_to_end(&mut source)?;
@@ -701,33 +635,44 @@ mod tests {
     }
 
     #[test]
-    fn should_find_the_sidecar_when_markdown_and_meta_sit_beside_the_page() {
-        let dir = scratch("sidecar");
-        let page = dir.join("codex-1.html");
-        std::fs::write(&page, "<html>").unwrap();
-        std::fs::write(dir.join("codex-1.md"), "# Hi").unwrap();
-        std::fs::write(dir.join("codex-1.meta.json"), "{}").unwrap();
-        assert_eq!(agent_sidecar(&page), Some(dir.join("codex-1.md")));
+    fn should_classify_an_agent_page_only_when_limpids_meta_file_is_beside_it() {
+        let dir = scratch("agent-page");
+        let page = dir.join("codex-1.md");
+        std::fs::write(&page, "# Hi").unwrap();
+        assert_eq!(Target::classify(&page), Target::Markdown(page.clone()));
+        std::fs::write(dir.join("codex-1.meta.json"), r#"{"tags":["mine"]}"#).unwrap();
+        assert_eq!(
+            Target::classify(&page),
+            Target::Markdown(page.clone()),
+            "another tool's meta file does not make a file an agent page"
+        );
+        std::fs::write(dir.join("codex-1.meta.json"), r#"{"agent":"codex"}"#).unwrap();
+        assert_eq!(Target::classify(&page), Target::AgentPage(page));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn should_not_treat_an_exported_page_as_an_agent_page_when_it_has_no_meta_file() {
-        let dir = scratch("export");
-        let page = dir.join("notes.html");
-        std::fs::write(&page, "<html>").unwrap();
-        std::fs::write(dir.join("notes.md"), "# Notes").unwrap();
-        assert_eq!(agent_sidecar(&page), None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
+    fn should_write_into_a_file_and_beside_an_agent_page_when_building_the_handoff() {
+        let dir = scratch("handoff-source").canonicalize().unwrap();
+        let opening = |target: &Path| Opening {
+            target: Target::classify(target),
+            scheme: Scheme::Dark,
+            separate: false,
+            source_backed: true,
+            args: Vec::new(),
+        };
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "# Notes\n").unwrap();
+        let handoff = view_handoff(&opening(&file)).unwrap();
+        assert_eq!(handoff.source, Some(file.clone()));
+        assert_eq!(handoff.path, file);
 
-    #[test]
-    fn should_not_find_a_sidecar_when_only_the_meta_file_exists() {
-        let dir = scratch("meta-only");
-        let page = dir.join("pi-1.html");
-        std::fs::write(&page, "<html>").unwrap();
-        std::fs::write(dir.join("pi-1.meta.json"), "{}").unwrap();
-        assert_eq!(agent_sidecar(&page), None);
+        let page = dir.join("pi-1.md");
+        std::fs::write(&page, "# Answer\n").unwrap();
+        std::fs::write(dir.join("pi-1.meta.json"), r#"{"agent":"pi"}"#).unwrap();
+        let handoff = view_handoff(&opening(&page)).unwrap();
+        assert_eq!(handoff.source, None);
+        assert_eq!(handoff.path, page);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -771,10 +716,7 @@ mod tests {
         );
         assert_eq!(
             Target::classify(Path::new("/nonexistent/p.html")),
-            Target::Html {
-                path: "/nonexistent/p.html".into(),
-                sidecar: None
-            }
+            Target::Html("/nonexistent/p.html".into())
         );
     }
 
@@ -796,7 +738,7 @@ mod tests {
             "/nonexistent/p.Html",
         ] {
             assert!(
-                matches!(Target::classify(Path::new(name)), Target::Html { .. }),
+                matches!(Target::classify(Path::new(name)), Target::Html(_)),
                 "{name}"
             );
         }
@@ -804,23 +746,6 @@ mod tests {
             Target::classify(Path::new("notes.htmx")),
             Target::Markdown(_)
         ));
-    }
-
-    #[test]
-    fn should_find_the_sidecar_when_an_agent_page_is_named_htm() {
-        let dir = scratch("htm-sidecar");
-        let page = dir.join("claude-1.htm");
-        std::fs::write(&page, "<html>").unwrap();
-        std::fs::write(dir.join("claude-1.md"), "# x").unwrap();
-        std::fs::write(dir.join("claude-1.meta.json"), "{}").unwrap();
-        assert_eq!(
-            Target::classify(&page),
-            Target::Html {
-                path: page,
-                sidecar: Some(dir.join("claude-1.md"))
-            }
-        );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn stdin_page(dir: &Path, name: &str, age_seconds: u64) -> PathBuf {

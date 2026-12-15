@@ -613,7 +613,7 @@ impl App {
 }
 
 /// The key that says two paths are one page: the canonical path, with an
-/// agent page's `.md`, `.html` and `.meta.json` all keyed by its `.html`.
+/// agent page's `.md` and `.meta.json` both keyed by its `.md`.
 ///
 /// A page is named by the handoff's `path`, not its `source`: that path is
 /// the file the window watches, the buffer's name, and what the replies
@@ -1048,8 +1048,8 @@ mod tests {
         }
     }
 
-    /// A fresh cache dir holding the agent pages `stems` (each as `.md`,
-    /// `.html` and `.meta.json`) and a plain `notes.md`, with the `Paths`
+    /// A fresh cache dir holding the agent pages `stems` (each as `.md`
+    /// and `.meta.json`) and a plain `notes.md`, with the `Paths`
     /// that name it.
     fn page_cache(name: &str, stems: &[&str]) -> (Paths, PathBuf) {
         let base =
@@ -1058,7 +1058,7 @@ mod tests {
         let cache = base.join("limpid");
         std::fs::create_dir_all(&cache).unwrap();
         for stem in stems {
-            for suffix in [".md", ".html", ".meta.json"] {
+            for suffix in [".md", ".meta.json"] {
                 std::fs::write(cache.join(format!("{stem}{suffix}")), "page").unwrap();
             }
         }
@@ -1128,18 +1128,12 @@ mod tests {
     }
 
     #[test]
-    fn should_treat_x_md_and_x_html_of_one_agent_page_as_the_same_page() {
+    fn should_treat_the_meta_file_of_an_agent_page_as_the_same_page() {
         let (paths, cache) = page_cache("spellings", &["claude-aaaa"]);
-        let open_md = window_of(&[cache.join("claude-aaaa.md")]);
+        let open = window_of(&[cache.join("claude-aaaa.md")]);
         assert_eq!(
-            find(&paths, &[(3, &open_md)], &cache.join("claude-aaaa.html")),
+            find(&paths, &[(3, &open)], &cache.join("claude-aaaa.meta.json")),
             Some((3, 1))
-        );
-
-        let open_html = window_of(&[cache.join("claude-aaaa.html")]);
-        assert_eq!(
-            find(&paths, &[(4, &open_html)], &cache.join("claude-aaaa.md")),
-            Some((4, 1))
         );
     }
 
@@ -1150,10 +1144,6 @@ mod tests {
         let windows = [(1, &open)];
 
         assert_eq!(find(&paths, &windows, &cache.join("claude-bbbb.md")), None);
-        assert_eq!(
-            find(&paths, &windows, &cache.join("claude-bbbb.html")),
-            None
-        );
     }
 
     #[test]

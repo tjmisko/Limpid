@@ -15,8 +15,8 @@ use limpid_bridge::{
     bridge_relay::{RouteEnv, page_from_agent_files, serve},
     bridge_save::{apply_save, read_feedback, read_revision},
 };
-use limpid_core::{
-    replies::AgentReplies,
+use limpid_shared::{
+    replies::{AgentReplies, BlockEdit, write_annotations_file},
     transport::{FeedbackOutcome, FeedbackSignal, Scheme, send_feedback_checked},
 };
 use serde_json::json;
@@ -121,11 +121,10 @@ impl Listener {
 /// The sender's agent page for `session`, whose meta names `listener`.
 fn agent_page(dir: &Path, session: &str, listener: Option<&Path>) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
-    let html = dir.join("claude-1.html");
-    fs::write(&html, "<html><body>page</body></html>").unwrap();
-    fs::write(html.with_extension("md"), MARKDOWN).unwrap();
+    let agent_file = dir.join("claude-1.md");
+    fs::write(&agent_file, MARKDOWN).unwrap();
     fs::write(
-        html.with_extension("meta.json"),
+        agent_file.with_extension("meta.json"),
         json!({
             "agent": "claude", "session_id": session, "turn_spec": "0", "title": "Pick",
             "feedback_sock": listener,
@@ -133,7 +132,7 @@ fn agent_page(dir: &Path, session: &str, listener: Option<&Path>) -> PathBuf {
         .to_string(),
     )
     .unwrap();
-    html
+    agent_file
 }
 
 struct Login {
@@ -168,8 +167,8 @@ fn login(root: &Path, route: &str) -> Login {
 }
 
 impl Login {
-    fn open(&self, html: &Path) -> (OpenPage, JoinHandle<()>) {
-        let page = page_from_agent_files(html, &self.route).unwrap();
+    fn open(&self, agent_file: &Path) -> (OpenPage, JoinHandle<()>) {
+        let page = page_from_agent_files(agent_file, &self.route).unwrap();
         let sent = page.clone();
         let env = RouteEnv {
             socket: self.root.join("b.sock"),
@@ -245,9 +244,9 @@ fn error_of(reply: &PushReply) -> String {
 fn should_deliver_the_composed_feedback_to_the_listener_when_the_page_is_saved_and_submitted() {
     let root = scratch("deliver");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_submit(&page, &replies(&[("q1", "Postgres, naïve 日本語")]));
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
     assert_eq!(state_of(&reply), SubmitState::Submitted, "{reply:?}");
@@ -262,17 +261,17 @@ fn should_deliver_the_composed_feedback_to_the_listener_when_the_page_is_saved_a
         "{message}"
     );
     // The pull command names the sender's own path, never a local one.
-    let remote_html = html.canonicalize().unwrap();
+    let remote_path = agent_file.canonicalize().unwrap();
     assert!(
-        message.contains(&format!("limpid-core feedback {}", remote_html.display())),
+        message.contains(&format!("limpid-core feedback {}", remote_path.display())),
         "{message}"
     );
-    assert_eq!(frames[0].page, remote_html);
+    assert_eq!(frames[0].page, remote_path);
     assert!(!message.contains(login.root.to_str().unwrap()), "{message}");
     // Persisted first: the sender holds the feedback it submitted.
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     assert_eq!(
-        read_feedback(&html).unwrap().replies["q1"],
+        read_feedback(&agent_file).unwrap().replies["q1"],
         "Postgres, naïve 日本語"
     );
     let _ = fs::remove_dir_all(root);
@@ -282,19 +281,30 @@ fn should_deliver_the_composed_feedback_to_the_listener_when_the_page_is_saved_a
 fn edit_only_feedback_reaches_the_originating_remote_agent_as_a_diff() {
     let root = scratch("edit-only");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let imported = login.imported(&page);
     // The receiver edits its own Markdown; the sender keeps the original
     // document and receives an explicit edit through the feedback channel.
     let handoff = limpid_bridge::bridge_import::handoff_for(&imported, Scheme::Dark);
     let start = page.markdown.find("Which store?").unwrap();
-    limpid_core::replies::replace_block_with_feedback(
-        &handoff,
+    let edit = BlockEdit::from_replacement(
         &page.markdown,
         start..start + "Which store?".len(),
         "Which database should we use?",
+    );
+    fs::write(
+        &handoff.path,
+        page.markdown.replacen(&edit.before, &edit.after, 1),
+    )
+    .unwrap();
+    write_annotations_file(
+        &handoff.path,
+        &AgentReplies {
+            edits: vec![edit],
+            ..AgentReplies::default()
+        },
     )
     .unwrap();
     let reply = login.submit(&page);
@@ -307,11 +317,11 @@ fn edit_only_feedback_reaches_the_originating_remote_agent_as_a_diff() {
         message.contains("-1. Which store?\n+1. Which database should we use?\n"),
         "{message}"
     );
-    let saved = read_feedback(&html).unwrap();
+    let saved = read_feedback(&agent_file).unwrap();
     assert!(saved.replies.is_empty() && saved.comments.is_empty());
     assert_eq!(saved.edits.len(), 1);
     assert_eq!(
-        fs::read_to_string(html.with_extension("md")).unwrap(),
+        fs::read_to_string(agent_file.with_extension("md")).unwrap(),
         MARKDOWN
     );
     assert_eq!(login.local(&page).edits, saved.edits);
@@ -365,9 +375,9 @@ fn should_not_submit_to_a_newer_agent_when_the_session_was_cleared() {
     let old = Listener::bind(&root.join("old.sock"), Answer::Accept);
     let old_path = old.path.clone();
     let newer = Listener::bind(&root.join("new.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-old", Some(&old_path));
+    let agent_file = agent_page(&root.join("sender"), "sess-old", Some(&old_path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     old.exit();
     let reply = login.save_and_submit(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(state_of(&reply), SubmitState::NotSubmitted, "{reply:?}");
@@ -376,7 +386,7 @@ fn should_not_submit_to_a_newer_agent_when_the_session_was_cleared() {
     // The feedback is kept on both machines.
     assert_eq!(reply.state, PushState::RemoteSaved);
     assert_eq!(login.local(&page).replies["q1"], "SQLite");
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "SQLite");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "SQLite");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -384,9 +394,9 @@ fn should_not_submit_to_a_newer_agent_when_the_session_was_cleared() {
 fn should_refuse_the_submit_when_the_page_no_longer_names_its_session() {
     let root = scratch("rebound");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     // The page was rewritten for another session after it was opened.
     agent_page(&root.join("sender"), "sess-b", Some(&listener.path));
     let reply = login.save_and_submit(&page, &replies(&[("q1", "x")]));
@@ -398,9 +408,9 @@ fn should_refuse_the_submit_when_the_page_no_longer_names_its_session() {
 #[test]
 fn should_report_not_submitted_when_the_agent_has_exited() {
     let root = scratch("exited");
-    let html = agent_page(&root.join("sender"), "sess-a", None);
+    let agent_file = agent_page(&root.join("sender"), "sess-a", None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_submit(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(state_of(&reply), SubmitState::NotSubmitted, "{reply:?}");
     assert!(
@@ -408,7 +418,7 @@ fn should_report_not_submitted_when_the_agent_has_exited() {
         "{reply:?}"
     );
     assert!(reply.describe().contains("saved locally and on the remote"));
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "SQLite");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "SQLite");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -416,9 +426,9 @@ fn should_report_not_submitted_when_the_agent_has_exited() {
 fn should_not_contact_the_agent_when_there_is_no_feedback() {
     let root = scratch("empty");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_submit(&page, &AgentReplies::default());
     assert_eq!(state_of(&reply), SubmitState::NotSubmitted, "{reply:?}");
     assert!(error_of(&reply).contains("no feedback"), "{reply:?}");
@@ -432,15 +442,15 @@ fn should_not_contact_the_agent_when_there_is_no_feedback() {
 fn should_keep_the_feedback_and_say_not_sent_when_the_listener_refuses() {
     let root = scratch("refused");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Refuse);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_submit(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(state_of(&reply), SubmitState::NotSubmitted, "{reply:?}");
     assert!(error_of(&reply).contains("busy"), "{reply:?}");
     assert!(!reply.submitted());
     assert_eq!(login.local(&page).replies["q1"], "SQLite");
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "SQLite");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "SQLite");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -448,9 +458,9 @@ fn should_keep_the_feedback_and_say_not_sent_when_the_listener_refuses() {
 fn should_report_uncertain_and_not_retry_when_the_listener_never_confirms() {
     let root = scratch("lost");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Silent);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_submit(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(state_of(&reply), SubmitState::Uncertain, "{reply:?}");
     assert!(!reply.submitted());
@@ -460,7 +470,7 @@ fn should_report_uncertain_and_not_retry_when_the_listener_never_confirms() {
     thread::sleep(Duration::from_millis(300));
     assert_eq!(listener.frames().len(), 1, "no blind retry");
     assert_eq!(login.local(&page).replies["q1"], "SQLite");
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "SQLite");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "SQLite");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -473,7 +483,7 @@ fn should_report_uncertain_when_the_sender_never_answers_the_submit() {
         session: "sess-a".into(),
         page_id: "p1".into(),
         instance: "i1".into(),
-        remote_path: Some("/nonexistent/claude-1.html".into()),
+        remote_path: Some("/nonexistent/claude-1.agent_file".into()),
         markdown: MARKDOWN.into(),
         annotations: serde_json::Value::Null,
         revision: 0,
@@ -501,12 +511,12 @@ fn should_report_uncertain_when_the_sender_never_answers_the_submit() {
 fn should_not_submit_when_the_feedback_did_not_reach_the_sender() {
     let root = scratch("stale");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     // Another login saved first: the sender is at revision 1.
     apply_save(
-        &html,
+        &agent_file,
         &page.page_id,
         "other-instance",
         1,
@@ -522,7 +532,7 @@ fn should_not_submit_when_the_feedback_did_not_reach_the_sender() {
     );
     assert_eq!(listener.frames().len(), 0);
     assert_eq!(login.local(&page).replies["q1"], "mine");
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "theirs");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "theirs");
     let _ = fs::remove_dir_all(root);
 }
 
@@ -530,9 +540,9 @@ fn should_not_submit_when_the_feedback_did_not_reach_the_sender() {
 fn should_refuse_a_submit_for_another_revision_when_the_sender_moved_on() {
     let root = scratch("revision");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let saved = login.save_and_submit(&page, &replies(&[("q1", "one")]));
     assert!(saved.submitted());
     let error = login
@@ -550,10 +560,10 @@ fn should_refuse_a_submit_for_another_revision_when_the_sender_moved_on() {
 fn should_refuse_the_submit_when_the_remote_page_changed_since_it_was_opened() {
     let root = scratch("changed");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
-    fs::write(html.with_extension("md"), "# Another response\n").unwrap();
+    let (page, _relay) = login.open(&agent_file);
+    fs::write(agent_file.with_extension("md"), "# Another response\n").unwrap();
     let reply = login.save_and_submit(&page, &replies(&[("q1", "x")]));
     assert_eq!(state_of(&reply), SubmitState::NotSubmitted, "{reply:?}");
     assert_eq!(listener.frames().len(), 0);
@@ -564,9 +574,9 @@ fn should_refuse_the_submit_when_the_remote_page_changed_since_it_was_opened() {
 fn should_not_submit_anywhere_when_the_connection_to_the_sender_is_gone() {
     let root = scratch("gone");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     login.hub.shutdown();
     wait_until(|| login.hub.open_instances().is_empty());
     let reply = login.save_and_submit(&page, &replies(&[("q1", "x")]));
@@ -581,9 +591,9 @@ fn should_not_submit_anywhere_when_the_connection_to_the_sender_is_gone() {
 fn should_submit_the_saved_revision_when_the_page_was_already_saved_remotely() {
     let root = scratch("already");
     let listener = Listener::bind(&root.join("a.sock"), Answer::Accept);
-    let html = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "sess-a", Some(&listener.path));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     // `:w` first; the later `:wq` has nothing new to save.
     let saved = login.service.push(&PushRequest {
         instance: page.instance.clone(),
@@ -659,7 +669,7 @@ fn answer_with(path: &Path, reply: &'static [u8]) -> JoinHandle<()> {
 
 fn signal() -> FeedbackSignal {
     FeedbackSignal {
-        page: "/remote/page.html".into(),
+        page: "/remote/page.agent_file".into(),
         message: "q1: yes".into(),
     }
 }
@@ -837,7 +847,7 @@ fn should_keep_frames_apart_when_two_are_in_flight_at_the_claude_listener() {
             let socket = plugin.socket.clone();
             thread::spawn(move || {
                 let frame = FeedbackSignal {
-                    page: "/p.html".into(),
+                    page: "/p.agent_file".into(),
                     message: text.into(),
                 };
                 send_feedback_checked(&socket, &frame, Duration::from_secs(5))

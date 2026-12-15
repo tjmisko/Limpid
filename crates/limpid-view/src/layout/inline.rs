@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(
             colours,
             vec![theme.strong, theme.emph, theme.strong],
-            "bold in a link is white too, as in page.css"
+            "bold in a link is white too"
         );
         assert_ne!(theme.strong, theme.ink);
     }

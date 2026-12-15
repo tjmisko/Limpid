@@ -67,7 +67,7 @@ function engine(on: On, state: State) {
   on('process.run', (_, e) => {
     if (e.argv.at(-2) === 'claude') {
       state.sent.push(e.init?.stdin ?? '')
-      return { value: { exitCode: 0, stdout: '/tmp/page.html\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: 0, stdout: '/tmp/page.md\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv[1] === 'undeliver') state.undelivers.push([...e.argv])
     if (e.argv[1] === 'ack') {

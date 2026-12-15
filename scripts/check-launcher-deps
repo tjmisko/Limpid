@@ -1,0 +1,23 @@
+#!/bin/sh
+# Fails when `limpid` links the document model or anything that draws, parses,
+# highlights or typesets. The launcher passes a path to the viewer; what it
+# needs is in limpid-shared.
+set -eu
+cd "$(dirname "$0")/.."
+
+forbidden='limpid-core limpid-view tree-sitter tree-sitter-highlight rquickjs mitex pulldown-cmark ammonia winit cosmic-text resvg'
+
+# --target all: the Linux job also answers for macOS and Windows.
+linked=$(cargo tree --locked -p limpid -e normal --target all --prefix none --format '{p}' | cut -d ' ' -f 1 | sort -u)
+[ -n "$linked" ] || { echo "cargo tree listed nothing" >&2; exit 1; }
+
+found=
+for name in $forbidden; do
+  if printf '%s\n' "$linked" | grep -qx "$name"; then
+    found="$found $name"
+  fi
+done
+[ -z "$found" ] && exit 0
+echo "limpid must not link:$found" >&2
+echo "See how it gets in with: cargo tree -p limpid -e normal -i <crate>" >&2
+exit 1

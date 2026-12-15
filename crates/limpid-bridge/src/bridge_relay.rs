@@ -219,13 +219,12 @@ fn parent_of(stat: &str) -> Option<i32> {
 }
 
 /// Build the page for an agent page's files: `<page>.md`, `<page>.meta.json`
-/// and the annotations beside or inside `<page>.html`. The page identity is a
+/// and the annotations beside them. The page identity is a
 /// hash of the Markdown, so a changed page can never answer an older open.
-pub fn page_from_agent_files(html: &Path, route: &str) -> Result<OpenPage, String> {
-    let markdown_path = html.with_extension("md");
-    let meta_path = html.with_extension("meta.json");
-    let markdown = std::fs::read_to_string(&markdown_path)
-        .map_err(|error| format!("{}: {error}", markdown_path.display()))?;
+pub fn page_from_agent_files(page: &Path, route: &str) -> Result<OpenPage, String> {
+    let meta_path = page.with_extension("meta.json");
+    let markdown =
+        std::fs::read_to_string(page).map_err(|error| format!("{}: {error}", page.display()))?;
     let meta: serde_json::Value = serde_json::from_slice(
         &std::fs::read(&meta_path).map_err(|error| format!("{}: {error}", meta_path.display()))?,
     )
@@ -241,13 +240,13 @@ pub fn page_from_agent_files(html: &Path, route: &str) -> Result<OpenPage, Strin
             )
         })?
         .to_string();
-    // The same set `limpid-core feedback` reads: embedded plus sidecar.
-    let replies = read_feedback(html).map_err(|error| format!("{}: {error}", html.display()))?;
+    // The same set `limpid-core feedback` reads.
+    let replies = read_feedback(page).map_err(|error| format!("{}: {error}", page.display()))?;
     let annotations = serde_json::to_value(replies).map_err(|error| error.to_string())?;
-    let revision = read_revision(html)?.revision;
-    let remote_path = html
+    let revision = read_revision(page)?.revision;
+    let remote_path = page
         .canonicalize()
-        .unwrap_or_else(|_| html.to_path_buf())
+        .unwrap_or_else(|_| page.to_path_buf())
         .to_string_lossy()
         .into_owned();
     Ok(OpenPage {
@@ -358,7 +357,7 @@ fn answer(relay: &Relay, request: &crate::bridge::Request, identity: &Identity) 
         );
         return;
     }
-    let Some(html) = &identity.remote_path else {
+    let Some(page) = &identity.remote_path else {
         let _ = relay.fail(
             request,
             ErrorCode::DeliveryUnavailable,
@@ -368,10 +367,10 @@ fn answer(relay: &Relay, request: &crate::bridge::Request, identity: &Identity) 
     };
     let result = match &request.body {
         Body::Save { annotations, .. } => {
-            apply_save(Path::new(html), page_id, instance, revision, annotations)
+            apply_save(Path::new(page), page_id, instance, revision, annotations)
         }
         _ => submit_feedback(
-            Path::new(html),
+            Path::new(page),
             &identity.session,
             page_id,
             revision,
@@ -729,34 +728,32 @@ mod tests {
     #[test]
     fn should_build_a_page_from_agent_files_when_they_are_complete() {
         let dir = scratch("build");
-        let html = dir.join("claude-1.html");
-        std::fs::write(&html, "<html>").unwrap();
+        let agent_file = dir.join("claude-1.md");
         std::fs::write(dir.join("claude-1.md"), "# Plan\n\nnaïve 日本語\n").unwrap();
         std::fs::write(
             dir.join("claude-1.meta.json"),
             r#"{"agent":"claude","session_id":"sess-9"}"#,
         )
         .unwrap();
-        let page = page_from_agent_files(&html, "route-1").unwrap();
+        let page = page_from_agent_files(&agent_file, "route-1").unwrap();
         assert_eq!(page.route, "route-1");
         assert_eq!(page.session, "sess-9");
         assert_eq!(page.markdown, "# Plan\n\nnaïve 日本語\n");
         assert!(page.page_id.starts_with("md-"));
         assert_eq!(page.delivery, Delivery::Remote);
-        assert!(page.remote_path.unwrap().ends_with("claude-1.html"));
+        assert!(page.remote_path.unwrap().ends_with("claude-1.md"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn should_give_distinct_instances_and_one_page_id_when_the_same_page_opens_twice() {
         let dir = scratch("twice");
-        let html = dir.join("p.html");
-        std::fs::write(&html, "<html>").unwrap();
+        let agent_file = dir.join("p.md");
         std::fs::write(dir.join("p.md"), "# P\n").unwrap();
         std::fs::write(dir.join("p.meta.json"), r#"{"session_id":"s"}"#).unwrap();
-        let a = page_from_agent_files(&html, "r").unwrap();
+        let a = page_from_agent_files(&agent_file, "r").unwrap();
         std::thread::sleep(Duration::from_millis(2));
-        let b = page_from_agent_files(&html, "r").unwrap();
+        let b = page_from_agent_files(&agent_file, "r").unwrap();
         assert_eq!(a.page_id, b.page_id);
         assert_ne!(a.instance, b.instance);
         std::fs::remove_dir_all(dir).unwrap();
@@ -765,11 +762,10 @@ mod tests {
     #[test]
     fn should_refuse_a_page_when_the_meta_names_no_session() {
         let dir = scratch("nosession");
-        let html = dir.join("p.html");
-        std::fs::write(&html, "<html>").unwrap();
+        let agent_file = dir.join("p.md");
         std::fs::write(dir.join("p.md"), "# P\n").unwrap();
         std::fs::write(dir.join("p.meta.json"), r#"{"agent":"claude"}"#).unwrap();
-        let error = page_from_agent_files(&html, "r").unwrap_err();
+        let error = page_from_agent_files(&agent_file, "r").unwrap_err();
         assert!(error.contains("session_id"), "{error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -777,13 +773,12 @@ mod tests {
     #[test]
     fn should_refuse_a_page_when_the_markdown_or_meta_is_missing_or_malformed() {
         let dir = scratch("missing");
-        let html = dir.join("p.html");
-        std::fs::write(&html, "<html>").unwrap();
-        assert!(page_from_agent_files(&html, "r").is_err());
+        let agent_file = dir.join("p.md");
+        assert!(page_from_agent_files(&agent_file, "r").is_err());
         std::fs::write(dir.join("p.md"), "# P\n").unwrap();
-        assert!(page_from_agent_files(&html, "r").is_err());
+        assert!(page_from_agent_files(&agent_file, "r").is_err());
         std::fs::write(dir.join("p.meta.json"), "not json").unwrap();
-        assert!(page_from_agent_files(&html, "r").is_err());
+        assert!(page_from_agent_files(&agent_file, "r").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

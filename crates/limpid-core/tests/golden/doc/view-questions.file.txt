@@ -1,0 +1,26 @@
+title: Some("Storage plan")
+toc:
+  h1 "Storage plan" id="storage-plan"
+  h2 "Questions" id="questions"
+fields:
+  "q1" in block 3
+  "q2" in block 4
+blocks:
+  [0] heading level=1 id="storage-plan" anchor="storage-plan" @ 0..15 "# Storage plan\n"
+    text "Storage plan"
+  [1] paragraph @ 16..108 "We need somewhere to kee" ... "verything that follows.\n"
+    text "We need somewhere to keep the session index, and the choice shapes"
+    soft-break
+    text "everything that follows."
+  [2] heading level=2 id="questions" anchor="questions" @ 109..122 "## Questions\n"
+    text "Questions"
+  [3] field id="q1" anchor="q1" @ 123..219 "1. Which store should ho" ... "e\n   - Postgres, shared\n"
+    prompt
+      text "Which store should hold the index?"
+    option
+      text "SQLite, one file per workspace"
+    option
+      text "Postgres, shared"
+  [4] field id="q2" anchor="q2" @ 219..251 "2. How long do we keep entries?\n"
+    prompt
+      text "How long do we keep entries?"

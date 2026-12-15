@@ -1,0 +1,25 @@
+title: None
+toc:
+fields:
+blocks:
+  [0] table align=[Center, Right] @ 0..30 "| a | b |\n|:-:|--:|\n| 1 | 2 |\n"
+    head
+      cell
+        text "a"
+      cell
+        text "b"
+    row
+      cell
+        text "1"
+      cell
+        text "2"
+  [1] quote callout=Note title="Note" @ 31..51 "> [!NOTE]\n> callout\n"
+    [0] paragraph @ 43..51 "callout\n"
+      text "callout"
+  [2] list ordered=false start=0 @ 52..74 "- [x] done\n- [ ] todo\n"
+    item checked=true
+      [0] paragraph @ 58..62 "done"
+        text "done"
+    item checked=false
+      [0] paragraph @ 69..73 "todo"
+        text "todo"

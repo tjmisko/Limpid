@@ -44,8 +44,6 @@ pub type OpenAside = Box<dyn FnMut(Handoff) -> Result<(), String>>;
 pub struct TurnPickerSetup {
     pub theme: Theme,
     pub fonts: Rc<RefCell<Fonts>>,
-    /// The question headings pages are written with.
-    pub headings: Vec<String>,
     pub paths: Paths,
     /// Unix seconds that relative times count back from.
     pub now: i64,
@@ -62,7 +60,6 @@ pub struct TurnPickerPage {
     picker: PickerPage,
     outcome: Rc<RefCell<Option<Picked>>>,
     index: Rc<TurnIndex>,
-    headings: Vec<String>,
     paths: Paths,
     theme: Theme,
     title: String,
@@ -131,7 +128,6 @@ impl TurnPickerPage {
             picker,
             outcome,
             index,
-            headings: setup.headings,
             paths: setup.paths,
             theme: setup.theme,
             title: format!("Responses — {place}"),
@@ -187,19 +183,19 @@ impl TurnPickerPage {
     /// Write the page of the turn at `rel` from the index snapshot, record it
     /// in recents, and say how to open it.
     fn write_page(&self, rel: usize) -> Result<Handoff, String> {
-        let html = self
+        let page = self
             .index
-            .write_turn_page(rel, &self.headings, &self.paths)
+            .write_turn_page(rel, &self.paths)
             .map_err(|error| format!("Could not write the page: {error}"))?;
         if let Some(cache) = self.paths.cache_dir()
-            && let Err(error) = agent_page::prune_pages(&cache, &html)
+            && let Err(error) = agent_page::prune_pages(&cache, &page)
         {
             eprintln!("limpid-view: could not prune agent pages: {error}");
         }
-        if let Err(error) = recent::record(&self.paths, &html) {
+        if let Err(error) = recent::record(&self.paths, &page) {
             eprintln!("limpid-view: could not record recent file: {error}");
         }
-        match super::handoff_for(&html, self.theme.scheme) {
+        match super::handoff_for(&page, self.theme.scheme) {
             Ok(handoff) => Ok(Handoff {
                 cwd: Some(self.dir.clone()),
                 ..handoff
@@ -1111,7 +1107,6 @@ mod tests {
         let setup = TurnPickerSetup {
             theme: Theme::dark(),
             fonts: Rc::new(RefCell::new(Fonts::new())),
-            headings: Vec::new(),
             paths,
             now: NOW,
         };

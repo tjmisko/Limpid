@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -408,12 +408,6 @@ impl Settings {
         Ok(())
     }
 
-    /// Read the extra stylesheet, `custom.css` by default, beside `config.toml`.
-    pub fn custom_css(&self, config_dir: &Path) -> Option<String> {
-        let path = self.style.css_path(config_dir);
-        std::fs::read_to_string(path).ok()
-    }
-
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         match std::fs::read_to_string(path) {
             Ok(source) => Ok(Self::parse(&source)?),
@@ -433,7 +427,8 @@ pub struct Style {
     /// Older spelling of `view.font_size`, which wins when both are set.
     /// `0` counts as unset.
     pub font_size: Option<u32>,
-    /// Extra stylesheet for rendered HTML pages. The native viewer ignores it.
+    /// Unused: it styled the HTML pages Limpid no longer writes. Still
+    /// accepted, so a config that sets it keeps loading.
     pub css: Option<String>,
     /// Overrides `view.line_height` when set.
     pub line_height: Option<f32>,
@@ -479,15 +474,6 @@ impl Style {
             ("amber", &self.amber),
         ]
     }
-
-    fn css_path(&self, dir: &Path) -> PathBuf {
-        let path = PathBuf::from(self.css.as_deref().unwrap_or("custom.css"));
-        if path.is_absolute() {
-            path
-        } else {
-            dir.join(path)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -511,14 +497,10 @@ mod tests {
     }
 
     #[test]
-    fn style_overrides_size_and_stylesheet() {
+    fn should_still_load_a_config_that_names_a_stylesheet_when_nothing_uses_it() {
         let settings = Settings::parse("[style]\nfont_size = 20\ncss = 'mine.css'\n").unwrap();
         assert_eq!(settings.style.font_size, Some(20));
         assert_eq!(settings.style.css.as_deref(), Some("mine.css"));
-        let dir = Path::new("/tmp/limpid-style");
-        assert_eq!(settings.style.css_path(dir), dir.join("mine.css"));
-        let default = Style::default();
-        assert_eq!(default.css_path(dir), dir.join("custom.css"));
     }
 
     #[test]

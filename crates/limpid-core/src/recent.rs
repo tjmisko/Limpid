@@ -4,7 +4,7 @@
 //! off. Each line is `<unix_ms>\t<path>`; a bare path, the old format, loads
 //! with a time of 0.
 //!
-//! An agent page has one key, its `.html`, whichever of its files was named.
+//! An agent page has one key, its `.md`, whichever of its files was named.
 //! Writes take an exclusive lock on `recent.lock`, keep entries whose file is
 //! missing for now, and replace each list with an atomic rename.
 
@@ -31,9 +31,9 @@ const MISSING_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_POLL: Duration = Duration::from_millis(5);
 
-const EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn", "html", "htm"];
+const EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkdn"];
 const AGENT_PREFIXES: &[&str] = &["claude-", "codex-", "pi-", "opencode-"];
-const AGENT_SUFFIXES: &[&str] = &[".meta.json", ".md", ".html"];
+const AGENT_SUFFIXES: &[&str] = &[".meta.json", ".md"];
 
 /// Set by [`enable_touch`]; see [`touch`].
 static TOUCH_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -63,7 +63,7 @@ pub fn lock_file(paths: &Paths) -> Option<PathBuf> {
     Some(paths.data_dir()?.join("recent.lock"))
 }
 
-/// The key `path` is listed under: an agent page's `.html` for any of its
+/// The key `path` is listed under: an agent page's `.md` for any of its
 /// files, else `path` itself. `path` should be canonical.
 pub fn key(paths: &Paths, path: &Path) -> PathBuf {
     agent_page_key(cache_dir(paths).as_deref(), path).unwrap_or_else(|| path.to_path_buf())
@@ -143,7 +143,7 @@ fn agent_page_key(cache: Option<&Path>, path: &Path) -> Option<PathBuf> {
     let stem = AGENT_SUFFIXES
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))?;
-    Some(cache.join(format!("{stem}.html")))
+    Some(cache.join(format!("{stem}.md")))
 }
 
 fn in_cache(cache: Option<&Path>, path: &Path) -> bool {
@@ -347,12 +347,11 @@ mod tests {
         path.canonicalize().unwrap()
     }
 
-    /// An agent page's three files in the cache dir; returns the `.html`.
+    /// An agent page's two files in the cache dir; returns the `.md`.
     fn agent_page(paths: &Paths, stem: &str) -> PathBuf {
         let cache = paths.cache_dir().unwrap();
-        page(&cache, &format!("{stem}.md"));
         page(&cache, &format!("{stem}.meta.json"));
-        page(&cache, &format!("{stem}.html"))
+        page(&cache, &format!("{stem}.md"))
     }
 
     fn raw(file: &Path) -> Vec<Entry> {
@@ -374,18 +373,10 @@ mod tests {
 
     #[test]
     fn should_recognise_only_document_extensions() {
-        for name in [
-            "a.md",
-            "a.MD",
-            "a.markdown",
-            "a.mdown",
-            "a.mkdn",
-            "a.html",
-            "a.HTM",
-        ] {
+        for name in ["a.md", "a.MD", "a.markdown", "a.mdown", "a.mkdn"] {
             assert!(is_openable(Path::new(name)), "{name}");
         }
-        for name in ["a.rs", "a.txt", "a", "a.htmlx"] {
+        for name in ["a.rs", "a.txt", "a", "a.html", "a.HTM"] {
             assert!(!is_openable(Path::new(name)), "{name}");
         }
     }
@@ -395,7 +386,7 @@ mod tests {
         let dir = scratch("order");
         let paths = paths(&dir);
         let first = page(&dir, "first.md");
-        let second = page(&dir, "second.html");
+        let second = page(&dir, "second.md");
         record(&paths, &first).unwrap();
         record(&paths, &second).unwrap();
         record(&paths, &first).unwrap();
@@ -445,8 +436,8 @@ mod tests {
         let file = page(&dir, "notes.md");
         record(&paths, &file).unwrap();
         for at in 0..100 {
-            let html = agent_page(&paths, &format!("claude-{at:04}"));
-            record(&paths, &html.with_extension("md")).unwrap();
+            let md = agent_page(&paths, &format!("claude-{at:04}"));
+            record(&paths, &md).unwrap();
         }
         let listed = load(&paths);
         assert!(listed.contains(&file));
@@ -463,8 +454,8 @@ mod tests {
         let file = page(&dir, "notes.md");
         record(&paths, &file).unwrap();
         for at in 0..(PAGES_LIMIT + 3) {
-            let html = agent_page(&paths, &format!("codex-{at:04}"));
-            record(&paths, &html).unwrap();
+            let md = agent_page(&paths, &format!("codex-{at:04}"));
+            record(&paths, &md).unwrap();
         }
         assert_eq!(raw(&pages_file(&paths).unwrap()).len(), PAGES_LIMIT);
         assert!(load(&paths).contains(&file));
@@ -472,15 +463,14 @@ mod tests {
     }
 
     #[test]
-    fn should_record_an_agent_page_once_when_its_md_and_html_are_both_recorded() {
+    fn should_record_an_agent_page_once_when_its_md_and_meta_are_both_recorded() {
         let dir = scratch("one-key");
         let paths = paths(&dir);
-        let html = agent_page(&paths, "claude-abc");
-        record(&paths, &html).unwrap();
-        record(&paths, &html.with_extension("md")).unwrap();
-        record(&paths, &html.with_extension("meta.json")).unwrap();
-        assert_eq!(load(&paths), vec![html.clone()]);
-        assert_eq!(raw_paths(&pages_file(&paths).unwrap()), vec![html]);
+        let md = agent_page(&paths, "claude-abc");
+        record(&paths, &md).unwrap();
+        record(&paths, &md.with_extension("meta.json")).unwrap();
+        assert_eq!(load(&paths), vec![md.clone()]);
+        assert_eq!(raw_paths(&pages_file(&paths).unwrap()), vec![md]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -489,7 +479,7 @@ mod tests {
         let dir = scratch("not-agent");
         let paths = paths(&dir);
         let markdown = page(&dir, "claude-notes.md");
-        page(&dir, "claude-notes.html");
+        page(&dir, "claude-notes.meta.json");
         record(&paths, &markdown).unwrap();
         assert_eq!(load(&paths), vec![markdown.clone()]);
         assert_eq!(raw_paths(&recent_file(&paths).unwrap()), vec![markdown]);
@@ -497,21 +487,17 @@ mod tests {
     }
 
     #[test]
-    fn should_key_any_agent_file_to_its_html_when_it_sits_in_the_cache() {
+    fn should_key_any_agent_file_to_its_md_when_it_sits_in_the_cache() {
         let dir = scratch("key");
         let paths = paths(&dir);
         let cache = cache_dir(&paths).unwrap();
         for prefix in AGENT_PREFIXES {
-            let html = cache.join(format!("{prefix}x.html"));
-            for name in [
-                format!("{prefix}x.md"),
-                format!("{prefix}x.html"),
-                format!("{prefix}x.meta.json"),
-            ] {
-                assert_eq!(key(&paths, &cache.join(&name)), html, "{name}");
+            let md = cache.join(format!("{prefix}x.md"));
+            for name in [format!("{prefix}x.md"), format!("{prefix}x.meta.json")] {
+                assert_eq!(key(&paths, &cache.join(&name)), md, "{name}");
             }
         }
-        for name in ["stdin-1.md", "claude-x-index.json", "page-1.html"] {
+        for name in ["stdin-1.md", "claude-x-index.json", "page-1.md"] {
             assert_eq!(key(&paths, &cache.join(name)), cache.join(name), "{name}");
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -546,16 +532,16 @@ mod tests {
         let dir = scratch("touch");
         let paths = paths(&dir);
         let old = page(&dir, "old.md");
-        let html = agent_page(&paths, "claude-touch");
+        let md = agent_page(&paths, "claude-touch");
         let newer = page(&dir, "newer.md");
         enable_touch();
         record(&paths, &old).unwrap();
-        record(&paths, &html).unwrap();
+        record(&paths, &md).unwrap();
         record(&paths, &newer).unwrap();
         touch(&paths, &old).unwrap();
         assert_eq!(load(&paths)[0], old);
-        touch(&paths, &html.with_extension("md")).unwrap();
-        assert_eq!(load(&paths), vec![html, old, newer]);
+        touch(&paths, &md).unwrap();
+        assert_eq!(load(&paths), vec![md, old, newer]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

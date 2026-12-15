@@ -18,7 +18,7 @@ function engine(on: Parameters<Parameters<typeof test>[1]>[1], state: { id: stri
   on('process.run', (_, e) => {
     if (e.argv.at(-2) === 'claude') {
       state.sent.push(e.init?.stdin ?? '')
-      return { value: { exitCode: 0, stdout: '/tmp/page.html\n', stderr: '' } }
+      return { value: { exitCode: 0, stdout: '/tmp/page.md\n', stderr: '' } }
     }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })

@@ -1,0 +1,14 @@
+title: Some("Title")
+toc:
+  h1 "Title" id="title"
+fields:
+blocks:
+  [0] heading level=1 id="title" anchor="title" @ 0..8 "# Title\n"
+    text "Title"
+  [1] paragraph @ 9..53 "Plain paragraph with *emphasis* and `code`.\n"
+    text "Plain paragraph with "
+    emph
+      text "emphasis"
+    text " and "
+    code "code"
+    text "."

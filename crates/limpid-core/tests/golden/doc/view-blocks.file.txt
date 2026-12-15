@@ -1,0 +1,104 @@
+title: Some("Layout fixture")
+toc:
+  h1 "Layout fixture" id="layout-fixture"
+  h2 "Code" id="code"
+  h3 "Lists" id="lists"
+fields:
+blocks:
+  [0] heading level=1 id="layout-fixture" anchor="layout-fixture" @ 0..17 "# Layout fixture\n"
+    text "Layout fixture"
+  [1] paragraph @ 18..269 "A paragraph with **bold*" ... "rcised\nby the snapshot.\n"
+    text "A paragraph with "
+    strong
+      text "bold"
+    text ", "
+    emph
+      text "italic"
+    text ", "
+    emph
+      strong
+        text "both"
+    text ", "
+    code "inline code"
+    text ", "
+    strike
+      text "struck text"
+    soft-break
+    text "and a "
+    link href="https://example.com" title=None
+      text "link"
+    text ". It is long enough to wrap across several"
+    soft-break
+    text "lines so that line breaking, shaping and the content column are all exercised"
+    soft-break
+    text "by the snapshot."
+  [2] heading level=2 id="code" anchor="code" @ 270..278 "## Code\n"
+    text "Code"
+  [3] code lang=Some("rust") text="// a comment\nfn main() {\n    let answer: u32 = 42;\n    println!(\"hello, {answer}\");\n}\n" @ 279..376 "```rust\n// a comment\nfn " ... "hello, {answer}\");\n}\n```"
+  [4] code lang=None text="plain fence without a language and a very long line that does not wrap but scrolls: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" @ 378..580 "```\nplain fence without " ... "aaaaaaaaaaaaaaaaaaaa\n```"
+  [5] heading level=3 id="lists" anchor="lists" @ 582..592 "### Lists\n"
+    text "Lists"
+  [6] list ordered=false start=0 @ 593..689 "- first item\n- second it" ... " - deeper\n- third item\n\n"
+    item
+      [0] paragraph @ 595..605 "first item"
+        text "first item"
+    item
+      [0] paragraph @ 608..631 "second item with `code`"
+        text "second item with "
+        code "code"
+      [1] list ordered=false start=0 @ 634..675 "- nested one\n  - nested two\n    - deeper\n"
+        item
+          [0] paragraph @ 636..646 "nested one"
+            text "nested one"
+        item
+          [0] paragraph @ 651..661 "nested two"
+            text "nested two"
+          [1] list ordered=false start=0 @ 666..675 "- deeper\n"
+            item
+              [0] paragraph @ 668..674 "deeper"
+                text "deeper"
+    item
+      [0] paragraph @ 677..687 "third item"
+        text "third item"
+  [7] list ordered=true start=1 @ 689..737 "1. ordered one\n2. ordered two\n3. ordered three\n\n"
+    item
+      [0] paragraph @ 692..703 "ordered one"
+        text "ordered one"
+    item
+      [0] paragraph @ 707..718 "ordered two"
+        text "ordered two"
+    item
+      [0] paragraph @ 722..735 "ordered three"
+        text "ordered three"
+  [8] list ordered=false start=0 @ 737..774 "- [x] finished task\n- [ ] open task\n\n"
+    item checked=true
+      [0] paragraph @ 743..756 "finished task"
+        text "finished task"
+    item checked=false
+      [0] paragraph @ 763..772 "open task"
+        text "open task"
+  [9] heading level=4 id="quotes" anchor="quotes" @ 774..786 "#### Quotes\n"
+    text "Quotes"
+  [10] quote @ 787..854 "> A plain block quote th" ... "ted\n> across two lines.\n"
+    [0] paragraph @ 789..854 "A plain block quote that" ... "ted\n> across two lines.\n"
+      text "A plain block quote that is muted and tinted"
+      soft-break
+      text "across two lines."
+  [11] quote callout=Note title="Note" @ 855..883 "> [!NOTE]\n> A note callout.\n"
+    [0] paragraph @ 867..883 "A note callout.\n"
+      text "A note callout."
+  [12] quote callout=Tip title="Tip" @ 884..910 "> [!TIP]\n> A tip callout.\n"
+    [0] paragraph @ 895..910 "A tip callout.\n"
+      text "A tip callout."
+  [13] quote callout=Important title="Important" @ 911..950 "> [!IMPORTANT]\n> An important callout.\n"
+    [0] paragraph @ 928..950 "An important callout.\n"
+      text "An important callout."
+  [14] quote callout=Warning title="Warning" @ 951..985 "> [!WARNING]\n> A warning callout.\n"
+    [0] paragraph @ 966..985 "A warning callout.\n"
+      text "A warning callout."
+  [15] quote callout=Caution title="Caution" @ 986..1020 "> [!CAUTION]\n> A caution callout.\n"
+    [0] paragraph @ 1001..1020 "A caution callout.\n"
+      text "A caution callout."
+  [16] rule @ 1021..1025 "---\n"
+  [17] paragraph @ 1026..1060 "Closing paragraph after the rule.\n"
+    text "Closing paragraph after the rule."

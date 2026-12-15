@@ -43,7 +43,7 @@ fn open_page() -> OpenPage {
         session: "sess-a".into(),
         page_id: "p1".into(),
         instance: "i1".into(),
-        remote_path: Some("/nonexistent/remote/claude-1.html".into()),
+        remote_path: Some("/nonexistent/remote/claude-1.md".into()),
         markdown: fixture("questions.md"),
         annotations: serde_json::Value::Null,
         revision: 0,

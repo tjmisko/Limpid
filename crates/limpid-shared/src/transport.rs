@@ -1,3 +1,4 @@
+use crate::replies::FeedbackPage;
 use limpid_platform::ipc;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,6 +48,23 @@ pub struct Handoff {
     /// when unknown, so older viewers still read the frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
+}
+
+/// Where feedback on the page this message opens goes.
+impl From<&Handoff> for FeedbackPage {
+    fn from(handoff: &Handoff) -> Self {
+        Self {
+            path: handoff.path.clone(),
+            source: handoff.source.clone(),
+            source_hash: handoff.source_hash.clone(),
+        }
+    }
+}
+
+impl From<Handoff> for FeedbackPage {
+    fn from(handoff: Handoff) -> Self {
+        Self::from(&handoff)
+    }
 }
 
 /// The native viewer's handoff socket, one per colour scheme.
@@ -240,6 +258,31 @@ pub fn serve(listener: ipc::Listener, sender: mpsc::Sender<Handoff>) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_keep_the_window_message_and_its_feedback_page_in_step_when_converted() {
+        let handoff = Handoff {
+            path: "/c/page.md".into(),
+            theme: Scheme::Light,
+            source: Some("/d/notes.md".into()),
+            source_hash: Some("h".into()),
+            source_backed: true,
+            args: Vec::new(),
+            cwd: Some("/d".into()),
+        };
+        assert_eq!(
+            serde_json::to_string(&handoff).unwrap(),
+            r#"{"path":"/c/page.md","theme":"light","source":"/d/notes.md","source_hash":"h","source_backed":true,"cwd":"/d"}"#
+        );
+        assert_eq!(
+            FeedbackPage::from(handoff),
+            FeedbackPage {
+                path: "/c/page.md".into(),
+                source: Some("/d/notes.md".into()),
+                source_hash: Some("h".into()),
+            }
+        );
+    }
     #[test]
     fn should_receive_the_handoff_when_the_sender_closed_before_it_was_read() {
         let dir = Path::new("/tmp")

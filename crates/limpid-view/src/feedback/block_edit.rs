@@ -146,13 +146,13 @@ impl Feedback {
         text: &str,
     ) -> Result<Range<usize>, String> {
         let (updated, edit_count) =
-            replies::replace_block_with_feedback(&self.handoff, source, target.clone(), text)
+            replies::replace_block_with_feedback(&self.feedback_page, source, target.clone(), text)
                 .map_err(|error| error.to_string())?;
         self.recorded_edits = edit_count;
         self.pending
             .rebase_block(&target, text.len(), &updated, self.file_backed);
         if self.file_backed {
-            self.handoff.source_hash = Some(replies::source_hash(updated.as_bytes()));
+            self.feedback_page.source_hash = Some(replies::source_hash(updated.as_bytes()));
         }
         let new_target = target.start..target.start + text.len();
         self.source = updated;

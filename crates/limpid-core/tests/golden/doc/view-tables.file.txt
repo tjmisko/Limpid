@@ -1,0 +1,126 @@
+title: Some("Tables")
+toc:
+  h1 "Tables" id="tables"
+fields:
+blocks:
+  [0] heading level=1 id="tables" anchor="tables" @ 0..9 "# Tables\n"
+    text "Tables"
+  [1] paragraph @ 10..35 "A small table that fits.\n"
+    text "A small table that fits."
+  [2] table align=[None, None] @ 36..102 "| Name | Role |\n|------|" ... "aths |\n| Alan | Logic |\n"
+    head
+      cell
+        text "Name"
+      cell
+        text "Role"
+    row
+      cell
+        text "Ada"
+      cell
+        text "Maths"
+    row
+      cell
+        text "Alan"
+      cell
+        text "Logic"
+  [3] paragraph @ 103..140 "Alignment follows the delimiter row.\n"
+    text "Alignment follows the delimiter row."
+  [4] table align=[Left, Center, Right, None] @ 141..285 "| Left | Centre | Right " ... "6   | 78    | 9       |\n"
+    head
+      cell
+        text "Left"
+      cell
+        text "Centre"
+      cell
+        text "Right"
+      cell
+        text "Default"
+    row
+      cell
+        text "a"
+      cell
+        text "b"
+      cell
+        text "c"
+      cell
+        text "d"
+    row
+      cell
+        text "12"
+      cell
+        text "3456"
+      cell
+        text "78"
+      cell
+        text "9"
+  [5] paragraph @ 286..343 "Cells wrap onto several " ... "n the column is narrow.\n"
+    text "Cells wrap onto several lines when the column is narrow."
+  [6] table align=[None, None] @ 344..590 "| Topic | Notes |\n|-----" ... "https://example.com). |\n"
+    head
+      cell
+        text "Topic"
+      cell
+        text "Notes"
+    row
+      cell
+        text "Wrapping"
+      cell
+        text "This sentence is long enough that it has to wrap onto a second and a third line once the column gets narrow."
+    row
+      cell
+        text "Styling"
+      cell
+        text "Cells keep "
+        strong
+          text "bold"
+        text ", "
+        emph
+          text "italic"
+        text ", "
+        code "code"
+        text " and "
+        link href="https://example.com" title=None
+          text "links"
+        text "."
+  [7] paragraph @ 591..622 "A wide table scrolls sideways.\n"
+    text "A wide table scrolls sideways."
+  [8] table align=[None, None, None, None, None, None] @ 623..980 "| Identifier | Descripti" ... "| 2026-10-26 | WU-V2b |\n"
+    head
+      cell
+        text "Identifier"
+      cell
+        text "Description"
+      cell
+        text "Owner"
+      cell
+        text "Status"
+      cell
+        text "Last changed"
+      cell
+        text "Reference"
+    row
+      cell
+        text "limpid-view-layout"
+      cell
+        text "Block layout for the native viewer"
+      cell
+        text "tjmisko"
+      cell
+        text "in progress"
+      cell
+        text "2026-10-26"
+      cell
+        text "WU-V2a"
+    row
+      cell
+        text "limpid-view-boxes"
+      cell
+        text "Tables images svg math and mermaid"
+      cell
+        text "tjmisko"
+      cell
+        text "in progress"
+      cell
+        text "2026-10-26"
+      cell
+        text "WU-V2b"

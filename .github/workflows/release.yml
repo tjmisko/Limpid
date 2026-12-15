@@ -16,8 +16,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Strip in the linker step, the same way on every target.
-  CARGO_PROFILE_RELEASE_STRIP: symbols
 
 jobs:
   build:

@@ -39,13 +39,12 @@ export default class LimpidRead extends View {
     const r = await exec("sh", [`${bin}/limpid-herdr-read`, terminal, agent, cwd], { timeout: 60000 });
     const page = r.stdout.trim().split("\n").pop();
     if (r.code !== 0 || !page) return fail(r.stderr.trim().split("\n")[0] || "limpid-core failed");
-    const md = page.replace(/\.html$/, ".md");
     // A Limpid pane following this terminal opens the request itself.
     const dir = `${home()}/.cache/limpid/herdr`;
-    await exec("sh", ["-c", 'mkdir -p "$1" && printf %s "$2" > "$3"', "sh", dir, JSON.stringify({ page: md }), `${dir}/${terminal}.json`]);
+    await exec("sh", ["-c", 'mkdir -p "$1" && printf %s "$2" > "$3"', "sh", dir, JSON.stringify({ page }), `${dir}/${terminal}.json`]);
     const alive = await exec("sh", ["-c", 'echo $(( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || echo 0) ))', "sh", `${dir}/${terminal}.alive`]);
     if (Number(alive.stdout) < 25) return;
-    run("pane.split", { direction: "right", pane, mod: "limpid", props: { page: md, agent: terminal } });
+    run("pane.split", { direction: "right", pane, mod: "limpid", props: { page, agent: terminal } });
   }
 
   render() {

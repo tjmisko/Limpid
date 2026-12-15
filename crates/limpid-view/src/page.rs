@@ -37,8 +37,8 @@ use crate::{
 };
 use limpid_core::{
     doc::{Block, BlockKind, Doc, Mode, parse},
-    page_meta,
     file_refs::Target,
+    page_meta,
     settings::{RailMode, Settings, ViewTheme},
     transport::{Handoff, Scheme},
 };
@@ -130,19 +130,15 @@ fn path_label_of(path: &Path) -> PathLabel {
     PathLabel::of_remote(text("instance"), text("page_id"))
 }
 
-/// How the page named by `handoff` is parsed. An agent page is the Markdown
-/// beside a `<page>.html` and its `<page>.meta.json`: it has no source file of
-/// its own, and its raw HTML is the agent's output, shown as text. Anything
+/// How the page named by `handoff` is parsed. An agent page (see
+/// [`page_meta::is_agent_page`]) has no source file
+/// of its own, and its raw HTML is the agent's output, shown as text. Anything
 /// else is a user's file.
 pub fn mode_for(handoff: &Handoff) -> Mode {
     if handoff.source.is_some() {
         return Mode::File;
     }
-    let is_markdown = handoff
-        .path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-    if is_markdown && handoff.path.with_extension("meta.json").is_file() {
+    if page_meta::is_agent_page(&handoff.path) {
         Mode::Agent
     } else {
         Mode::File
@@ -4081,7 +4077,11 @@ mod tests {
         let path = scratch_file("mode-for", "x\n");
         let directory = path.parent().unwrap().to_path_buf();
         std::fs::write(directory.join("other.md"), "x").unwrap();
-        std::fs::write(directory.join("mode-for.meta.json"), "{}").unwrap();
+        std::fs::write(
+            directory.join("mode-for.meta.json"),
+            r#"{"agent":"claude"}"#,
+        )
+        .unwrap();
         assert_eq!(mode_for(&handoff_at(&path, None)), Mode::Agent);
         assert_eq!(
             mode_for(&handoff_at(&path, Some(&path))),

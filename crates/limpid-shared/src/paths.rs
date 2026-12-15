@@ -24,10 +24,6 @@ impl Paths {
     pub fn math_dir(&self) -> Option<PathBuf> {
         Some(self.cache_dir()?.join("math"))
     }
-
-    pub fn mermaid_dir(&self) -> Option<PathBuf> {
-        Some(self.cache_dir()?.join("mermaid"))
-    }
 }
 
 pub fn grammar_dir(root: &Path) -> PathBuf {

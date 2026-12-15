@@ -1,143 +1,20 @@
+//! Feedback written into a Markdown file, and the sending of saved feedback to
+//! an agent. What feedback is and the sidecar it is kept in are
+//! `limpid_shared::replies`, re-exported here.
+
 use crate::paths::Paths;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
     process::Stdio,
 };
 
+pub use limpid_shared::replies::*;
+
 mod edits;
-pub use edits::{BlockEdit, replace_block_with_feedback};
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct AgentReplies {
-    pub replies: BTreeMap<String, String>,
-    pub comments: BTreeMap<String, Comment>,
-    /// Source replacements in save order, distinct from comments about text.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub edits: Vec<BlockEdit>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Comment {
-    pub text: String,
-    pub quote: String,
-    pub start_line: usize,
-    pub end_line: usize,
-}
-
-pub fn compose_message(title: &str, agent: &str, context: &str, replies: &AgentReplies) -> String {
-    let mut lines = vec![format!("re: {title} ({agent}, {context})")];
-    let mut answers = replies.replies.iter().collect::<Vec<_>>();
-    answers.sort_by_key(|(field, _)| {
-        field
-            .strip_prefix('q')
-            .and_then(|number| number.parse::<usize>().ok())
-            .unwrap_or(usize::MAX)
-    });
-    for (field, text) in answers {
-        if !text.trim().is_empty() {
-            lines.push(format!("{field}: {}", text.trim()));
-        }
-    }
-    let mut comments = replies.comments.iter().collect::<Vec<_>>();
-    comments.sort_by_key(|(key, _)| comment_position(key));
-    for (key, comment) in comments {
-        if comment.text.trim().is_empty() {
-            continue;
-        }
-        let quoted = truncate_words(&comment.quote, 100).replace('"', "\\\"");
-        let text = comment
-            .text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let location = match comment_turn(key) {
-            Some(turn) => format!("{turn}, L{}-{}", comment.start_line, comment.end_line),
-            None => format!("L{}-{}", comment.start_line, comment.end_line),
-        };
-        lines.push(format!(
-            "\"{quoted}\" ({location}): user commented: \"{}\"",
-            text.replace('"', "\\\"")
-        ));
-    }
-    let edits: Vec<_> = replies
-        .edits
-        .iter()
-        .filter(|edit| edit.before != edit.after)
-        .collect();
-    if !edits.is_empty() {
-        lines
-            .push("\nUser edits (already saved in the viewer's copy; diffs in save order):".into());
-        for (index, edit) in edits.into_iter().enumerate() {
-            let diff = edit.unified_diff();
-            let longest = diff.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
-            let fence = "`".repeat(3.max(longest + 1));
-            lines.push(format!(
-                "\nEdit {} (original L{}-{}):\n{fence}diff\n{diff}{fence}",
-                index + 1,
-                edit.start_line,
-                edit.end_line
-            ));
-        }
-    }
-    lines.join("\n")
-}
-
-fn comment_turn(key: &str) -> Option<String> {
-    let (turn, _) = key.split_once(':')?;
-    let number = turn.strip_prefix("turn-")?;
-    Some(format!("turn {number}"))
-}
-
-fn truncate_words(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_owned();
-    }
-    let mut result = String::new();
-    for word in text.split_whitespace() {
-        let next = if result.is_empty() {
-            word.chars().count()
-        } else {
-            result.chars().count() + 1 + word.chars().count()
-        };
-        if next > limit {
-            break;
-        }
-        if !result.is_empty() {
-            result.push(' ');
-        }
-        result.push_str(word);
-    }
-    if result.is_empty() {
-        return text.chars().take(limit).collect::<String>() + "…";
-    }
-    result.push('…');
-    result
-}
-
-fn comment_position(key: &str) -> (usize, usize) {
-    let (turn_order, range) = if let Some((turn, range)) = key.split_once(':') {
-        let turn_order = turn
-            .strip_prefix("turn-")
-            .and_then(|number| number.parse::<usize>().ok())
-            .map(|number| usize::MAX - number)
-            .unwrap_or(usize::MAX);
-        (turn_order, range)
-    } else {
-        (0, key)
-    };
-    let start = range
-        .split_once('-')
-        .and_then(|(start, _)| start.parse::<usize>().ok())
-        .unwrap_or(usize::MAX);
-    (turn_order, start)
-}
+pub use edits::replace_block_with_feedback;
 
 enum AnnotationKind {
     Reply { field: String, text: String },
@@ -324,109 +201,6 @@ pub fn deliver_reply(
     Ok(())
 }
 
-impl AgentReplies {
-    pub fn has_feedback(&self) -> bool {
-        self.replies.values().any(|text| !text.trim().is_empty())
-            || self
-                .comments
-                .values()
-                .any(|comment| !comment.text.trim().is_empty())
-            || self.edits.iter().any(|edit| edit.before != edit.after)
-    }
-
-    pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        match fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(Box::new(error)),
-        }
-    }
-
-    pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        atomic_write(path, &serde_json::to_vec_pretty(self)?)?;
-        Ok(())
-    }
-}
-
-pub const ANNOTATIONS_ID: &str = "limpid-annotations";
-
-/// The page block that carries replies and comments inside the artifact.
-pub fn annotations_block(replies: &AgentReplies) -> String {
-    let json = serde_json::to_string(replies)
-        .unwrap_or_else(|_| "{}".into())
-        .replace('<', "\\u003c");
-    format!("<script type=\"application/json\" id=\"{ANNOTATIONS_ID}\">{json}</script>")
-}
-
-/// Read the embedded annotations, or an empty set when the page has none.
-pub fn read_annotations(html: &str) -> AgentReplies {
-    let marker = format!("id=\"{ANNOTATIONS_ID}\"");
-    let Some(open) = html.find(&marker) else {
-        return AgentReplies::default();
-    };
-    let Some(head) = html[open..].find('>') else {
-        return AgentReplies::default();
-    };
-    let start = open + head + 1;
-    let Some(tail) = html[start..].find("</script>") else {
-        return AgentReplies::default();
-    };
-    serde_json::from_str(html[start..start + tail].trim()).unwrap_or_default()
-}
-
-/// Replace the embedded annotations block, appending one when absent.
-pub fn write_annotations(html: &str, replies: &AgentReplies) -> String {
-    let block = annotations_block(replies);
-    let marker = format!("id=\"{ANNOTATIONS_ID}\"");
-    if let Some(open) = html.find(&marker)
-        && let Some(tag) = html[..open].rfind("<script")
-        && let Some(close) = html[open..].find("</script>")
-    {
-        let end = open + close + "</script>".len();
-        return format!("{}{}{}", &html[..tag], block, &html[end..]);
-    }
-    if let Some(body) = html.rfind("</body>") {
-        return format!("{}{}{}", &html[..body], block, &html[body..]);
-    }
-    format!("{html}{block}")
-}
-
-/// Whether `path` is a rendered page that carries its annotations inside it.
-fn is_html_page(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|extension| extension == "html" || extension == "htm")
-}
-
-/// Where a non-HTML page (an agent page the native viewer shows from
-/// Markdown) keeps its replies: `<page>.replies.json` next to it.
-pub fn sidecar_path(page: &Path) -> PathBuf {
-    page.with_extension("replies.json")
-}
-
-/// The annotations of a page: embedded in an HTML page, else in its sidecar.
-pub fn read_annotations_file(path: &Path) -> Result<AgentReplies, Box<dyn std::error::Error>> {
-    if !is_html_page(path) {
-        return AgentReplies::load(&sidecar_path(path));
-    }
-    match fs::read_to_string(path) {
-        Ok(html) => Ok(read_annotations(&html)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(AgentReplies::default()),
-        Err(error) => Err(Box::new(error)),
-    }
-}
-
-pub fn write_annotations_file(
-    path: &Path,
-    replies: &AgentReplies,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if !is_html_page(path) {
-        return replies.save(&sidecar_path(path));
-    }
-    let html = fs::read_to_string(path)?;
-    atomic_write(path, write_annotations(&html, replies).as_bytes())?;
-    Ok(())
-}
-
 #[derive(Debug, Clone)]
 pub struct FileRevision {
     pub path: PathBuf,
@@ -498,7 +272,7 @@ impl FileRevision {
             return Err("block source range is invalid".into());
         }
         updated.replace_range(range, text);
-        atomic_write(&self.path, updated.as_bytes())?;
+        write_atomic(&self.path, updated.as_bytes())?;
         Ok(updated)
     }
 
@@ -616,7 +390,7 @@ impl FileRevision {
             cursor = end;
         }
         updated.extend_from_slice(&self.source[cursor..]);
-        atomic_write(&self.path, &updated)?;
+        write_atomic(&self.path, &updated)?;
         Ok(())
     }
 
@@ -651,7 +425,7 @@ impl FileRevision {
         updated.extend_from_slice(&self.source[..byte_end]);
         updated.extend_from_slice(comment.as_bytes());
         updated.extend_from_slice(&self.source[byte_end..]);
-        atomic_write(&self.path, &updated)?;
+        write_atomic(&self.path, &updated)?;
         Ok(())
     }
 
@@ -693,23 +467,12 @@ impl FileRevision {
             updated.extend_from_slice(&self.source[cursor..start]);
             updated.extend_from_slice(replacement.as_bytes());
             updated.extend_from_slice(&self.source[end..]);
-            atomic_write(&self.path, &updated)?;
+            write_atomic(&self.path, &updated)?;
             Ok(())
         } else {
             self.insert_after(byte_end, FileAnnotation::Reply { field, text })
         }
     }
-}
-
-pub fn source_hash(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
-}
-
-pub fn valid_question_id(field: &str) -> bool {
-    field
-        .strip_prefix('q')
-        .and_then(|digits| digits.parse::<usize>().ok().map(|number| (digits, number)))
-        .is_some_and(|(digits, number)| number > 0 && number.to_string() == digits)
 }
 
 fn escape_comment(text: &str) -> String {
@@ -775,172 +538,12 @@ fn check_annotation_range(
     Ok(())
 }
 
-/// Replace `path` atomically with `bytes`.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
-    atomic_write(path, bytes)
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("destination has no parent"))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("destination has no filename"))?
-        .to_string_lossy();
-    for attempt in 0..100u32 {
-        let temp = parent.join(format!(
-            ".{name}.limpid-{}-{attempt}.tmp",
-            std::process::id()
-        ));
-        let mut file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-        if let Ok(metadata) = fs::metadata(path)
-            && let Err(error) = file.set_permissions(metadata.permissions())
-        {
-            let _ = fs::remove_file(&temp);
-            return Err(error);
-        }
-        let result = file
-            .write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(&temp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        return result;
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not reserve temporary file",
-    ))
-}
-
-// Pending-state helpers shared by every viewer. They take a `Handoff` (the page
-// being viewed) and a JSON value of the shape the page's pending buffer has.
-use crate::transport::{
-    FeedbackOutcome, FeedbackSignal, Handoff, send_feedback, send_feedback_checked,
-};
+// Pending-state helpers shared by every viewer. They take the [`FeedbackPage`]
+// being viewed and a JSON value of the shape the page's pending buffer has.
+use crate::transport::{FeedbackOutcome, FeedbackSignal, send_feedback, send_feedback_checked};
 use std::error::Error;
 
-pub fn save_reply(
-    paths: &Paths,
-    request: &mut Handoff,
-    field: &str,
-    text: &str,
-    source_range: &str,
-) -> Result<bool, Box<dyn Error>> {
-    if !valid_question_id(field) {
-        return Err("invalid question id".into());
-    }
-    if let (Some(source), Some(hash)) = (&request.source, &request.source_hash) {
-        let end = source_range
-            .split_once('-')
-            .ok_or("invalid source range")?
-            .1
-            .parse::<usize>()?;
-        let revision = FileRevision::open_checked(source, hash)?;
-        revision.upsert_reply(end, field, text)?;
-        let updated = fs::read_to_string(source)?;
-        let config_dir = paths.config_dir();
-        let settings = config_dir
-            .as_deref()
-            .map(crate::settings::Settings::load_from)
-            .transpose()?
-            .unwrap_or_default();
-        let rendered = crate::render::render_with_paths(
-            &updated,
-            crate::render::RenderMode::File,
-            &settings.questions.headings,
-            paths,
-        );
-        let html = crate::render::page_with_paths(&rendered, "", paths);
-        let cache = request
-            .path
-            .parent()
-            .ok_or("page has no parent directory")?;
-        fs::write(
-            &request.path,
-            crate::render::externalize_assets(&html, cache, paths)?,
-        )?;
-        request.source_hash = Some(source_hash(updated.as_bytes()));
-        return Ok(true);
-    } else {
-        let mut replies = read_annotations_file(&request.path)?;
-        replies.replies.insert(field.to_owned(), text.to_owned());
-        write_annotations_file(&request.path, &replies)?;
-    }
-    Ok(false)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn save_comment(
-    paths: &Paths,
-    request: &mut Handoff,
-    range: &str,
-    turn: &str,
-    quote: &str,
-    text: &str,
-    line_start: usize,
-    line_end: usize,
-) -> Result<bool, Box<dyn Error>> {
-    let (_, end) = range.split_once('-').ok_or("invalid source range")?;
-    let end = end.parse::<usize>()?;
-    if let (Some(source), Some(hash)) = (&request.source, &request.source_hash) {
-        let revision = FileRevision::open_checked(source, hash)?;
-        revision.insert_after(end, FileAnnotation::Comment { text })?;
-        let updated = fs::read_to_string(source)?;
-        let config_dir = paths.config_dir();
-        let settings = config_dir
-            .as_deref()
-            .map(crate::settings::Settings::load_from)
-            .transpose()?
-            .unwrap_or_default();
-        let rendered = crate::render::render_with_paths(
-            &updated,
-            crate::render::RenderMode::File,
-            &settings.questions.headings,
-            paths,
-        );
-        let html = crate::render::page_with_paths(&rendered, "", paths);
-        let cache = request
-            .path
-            .parent()
-            .ok_or("page has no parent directory")?;
-        fs::write(
-            &request.path,
-            crate::render::externalize_assets(&html, cache, paths)?,
-        )?;
-        request.source_hash = Some(source_hash(updated.as_bytes()));
-        return Ok(true);
-    }
-    let mut replies = read_annotations_file(&request.path)?;
-    let key = if turn.is_empty() {
-        range.to_owned()
-    } else {
-        format!("{turn}:{range}")
-    };
-    replies.comments.insert(
-        key,
-        Comment {
-            text: text.to_owned(),
-            quote: quote.to_owned(),
-            start_line: line_start,
-            end_line: line_end,
-        },
-    );
-    write_annotations_file(&request.path, &replies)?;
-    Ok(false)
-}
-
-pub fn has_feedback(request: &Handoff) -> Result<bool, Box<dyn Error>> {
+pub fn has_feedback(request: &FeedbackPage) -> Result<bool, Box<dyn Error>> {
     Ok(saved_replies(request)?.has_feedback())
 }
 
@@ -950,14 +553,14 @@ pub fn feedback_hash(replies: &AgentReplies) -> String {
     source_hash(&serde_json::to_vec(replies).unwrap_or_default())
 }
 
-pub fn delivered_hash(request: &Handoff) -> Result<Option<String>, Box<dyn Error>> {
+pub fn delivered_hash(request: &FeedbackPage) -> Result<Option<String>, Box<dyn Error>> {
     Ok(page_meta(request)?
         .get(DELIVERED_HASH)
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned))
 }
 
-pub fn feedback_changed(request: &Handoff) -> Result<bool, Box<dyn Error>> {
+pub fn feedback_changed(request: &FeedbackPage) -> Result<bool, Box<dyn Error>> {
     let saved = saved_replies(request)?;
     if !saved.has_feedback() {
         return Ok(false);
@@ -965,7 +568,7 @@ pub fn feedback_changed(request: &Handoff) -> Result<bool, Box<dyn Error>> {
     Ok(delivered_hash(request)?.as_deref() != Some(feedback_hash(&saved).as_str()))
 }
 
-pub fn record_delivered(request: &Handoff) -> Result<(), Box<dyn Error>> {
+pub fn record_delivered(request: &FeedbackPage) -> Result<(), Box<dyn Error>> {
     let saved = saved_replies(request)?;
     if !saved.has_feedback() {
         return Ok(());
@@ -983,34 +586,8 @@ pub fn record_delivered(request: &Handoff) -> Result<(), Box<dyn Error>> {
         DELIVERED_HASH.into(),
         serde_json::Value::String(feedback_hash(&saved)),
     );
-    atomic_write(&path, &serde_json::to_vec_pretty(&meta)?)?;
+    write_atomic(&path, &serde_json::to_vec_pretty(&meta)?)?;
     Ok(())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Delivery {
-    NoFeedback,
-    Unchanged,
-    Sent,
-}
-
-/// Sends the page's feedback when it changed since the last delivery. A thin
-/// wrapper over [`deliver_changed_checked`] for callers that only need to
-/// know whether it worked.
-pub fn deliver_changed_with(
-    request: &Handoff,
-    title: &str,
-    command: &str,
-) -> Result<Delivery, Box<dyn Error>> {
-    match deliver_changed_checked(request, title, command, crate::transport::FEEDBACK_TIMEOUT)? {
-        CheckedDelivery::NoFeedback => Ok(Delivery::NoFeedback),
-        CheckedDelivery::Unchanged => Ok(Delivery::Unchanged),
-        CheckedDelivery::Attempted(report) if report.delivered() => Ok(Delivery::Sent),
-        CheckedDelivery::Attempted(report) => Err(report
-            .error
-            .unwrap_or_else(|| "feedback was not delivered".into())
-            .into()),
-    }
 }
 
 /// Which route carried a delivery attempt to the agent.
@@ -1061,7 +638,7 @@ pub enum CheckedDelivery {
 /// `Err` means nothing was attempted (the feedback could not be read, or the
 /// page is a remote preview). Safe to call from a worker thread.
 pub fn deliver_changed_checked(
-    request: &Handoff,
+    request: &FeedbackPage,
     title: &str,
     command: &str,
     wait: std::time::Duration,
@@ -1094,7 +671,7 @@ pub fn deliver_changed_checked(
 /// never returned: they must not hide whether the agent got the feedback.
 pub fn deliver_changed_logged(
     paths: &Paths,
-    request: &Handoff,
+    request: &FeedbackPage,
     title: &str,
     command: &str,
     wait: std::time::Duration,
@@ -1111,7 +688,7 @@ pub fn deliver_changed_logged(
 /// The socket → reply command chain of [`deliver_or_wake_with`], reporting
 /// each step instead of folding them into one error.
 fn deliver_or_wake_checked(
-    request: &Handoff,
+    request: &FeedbackPage,
     message: &str,
     command: &str,
     wait: std::time::Duration,
@@ -1179,7 +756,7 @@ pub struct RemoteTarget {
     pub page_id: String,
 }
 
-pub fn remote_target(request: &Handoff) -> Result<Option<RemoteTarget>, Box<dyn Error>> {
+pub fn remote_target(request: &FeedbackPage) -> Result<Option<RemoteTarget>, Box<dyn Error>> {
     let meta = page_meta(request)?;
     let Some(remote) = meta.get("remote").filter(|remote| !remote.is_null()) else {
         return Ok(None);
@@ -1195,48 +772,9 @@ pub fn remote_target(request: &Handoff) -> Result<Option<RemoteTarget>, Box<dyn 
     }))
 }
 
-pub fn page_meta(request: &Handoff) -> Result<serde_json::Value, Box<dyn Error>> {
-    let mut path = request.path.clone();
-    path.set_extension("meta.json");
-    match fs::read(&path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// The message for `replies` with the page's agent and turn named in its
-/// first line. An agent page's message leads with a link to the page that
-/// names the response by its position in the session, so it still points at
-/// the right response after later turns or a `/clear`.
-pub fn compose_for_page(
-    request: &Handoff,
-    title: &str,
-    replies: &AgentReplies,
-) -> Result<String, Box<dyn Error>> {
-    let meta = page_meta(request)?;
-    let agent = meta
-        .get("agent")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("file");
-    if agent == "file" {
-        return Ok(compose_message(title, agent, "file", replies));
-    }
-    let spec = meta
-        .get("turn_spec")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("0");
-    let context = format!("turn {}", if spec.is_empty() { "0" } else { spec });
-    Ok(format!(
-        "{}\n{}",
-        crate::page_meta::response_link(&meta, &request.path),
-        compose_message(title, agent, &context, replies)
-    ))
-}
-
 /// The feedback saved for the page: in-file annotations of a Markdown file,
-/// else the page's own annotations.
-pub fn saved_replies(request: &Handoff) -> Result<AgentReplies, Box<dyn Error>> {
+/// else the page's sidecar.
+pub fn saved_replies(request: &FeedbackPage) -> Result<AgentReplies, Box<dyn Error>> {
     if let Some(source) = &request.source {
         return read_file_feedback(source, &request.path);
     }
@@ -1250,14 +788,14 @@ pub fn read_file_feedback(source: &Path, page: &Path) -> Result<AgentReplies, Bo
     Ok(saved)
 }
 
-pub fn compose_review(request: &Handoff, title: &str) -> Result<String, Box<dyn Error>> {
+pub fn compose_review(request: &FeedbackPage, title: &str) -> Result<String, Box<dyn Error>> {
     compose_for_page(request, title, &saved_replies(request)?)
 }
 
 /// Export saved feedback beside its source (or cached page). The file is
 /// replaced atomically before the optional hook runs; hook failure retains it.
 pub fn export_feedback(
-    request: &Handoff,
+    request: &FeedbackPage,
     title: &str,
     hook: &str,
 ) -> Result<PathBuf, Box<dyn Error>> {
@@ -1274,7 +812,7 @@ pub fn export_feedback(
     let mut name = base.as_os_str().to_os_string();
     name.push(".feedback.md");
     let path = PathBuf::from(name);
-    atomic_write(&path, message.as_bytes())?;
+    write_atomic(&path, message.as_bytes())?;
     if !hook.trim().is_empty() {
         deliver_reply(hook, &message, "file", None, Some(base)).map_err(|error| {
             format!(
@@ -1288,7 +826,7 @@ pub fn export_feedback(
 
 /// Saved feedback for the clipboard: a Markdown link to the original file,
 /// then the composed feedback. Nothing is written to disk and no hook runs.
-pub fn copy_feedback_text(request: &Handoff, title: &str) -> Result<String, Box<dyn Error>> {
+pub fn copy_feedback_text(request: &FeedbackPage, title: &str) -> Result<String, Box<dyn Error>> {
     let saved = saved_replies(request)?;
     if !saved.has_feedback() {
         return Err("no feedback to copy".into());
@@ -1300,7 +838,7 @@ pub fn copy_feedback_text(request: &Handoff, title: &str) -> Result<String, Box<
 /// An agent page's message already leads with a link to the response, so it
 /// gets no second one.
 fn copied_feedback(
-    request: &Handoff,
+    request: &FeedbackPage,
     title: &str,
     replies: &AgentReplies,
 ) -> Result<String, Box<dyn Error>> {
@@ -1313,7 +851,7 @@ fn copied_feedback(
     Ok(format!("{}\n\n{composed}", file_link(base)))
 }
 
-fn is_agent_page(request: &Handoff) -> Result<bool, Box<dyn Error>> {
+fn is_agent_page(request: &FeedbackPage) -> Result<bool, Box<dyn Error>> {
     let meta = page_meta(request)?;
     let agent = meta
         .get("agent")
@@ -1387,17 +925,8 @@ pub fn replies_from_value(value: &serde_json::Value) -> Result<AgentReplies, Box
     Ok(replies)
 }
 
-pub fn compose_pending(
-    request: &Handoff,
-    title: &str,
-    value: &serde_json::Value,
-) -> Result<String, Box<dyn Error>> {
-    compose_for_page(request, title, &replies_from_value(value)?)
-}
-
 pub fn save_pending(
-    paths: &Paths,
-    request: &mut Handoff,
+    request: &mut FeedbackPage,
     value: &serde_json::Value,
 ) -> Result<bool, Box<dyn Error>> {
     let replies = replies_from_value(value)?;
@@ -1457,7 +986,7 @@ pub fn save_pending(
         }
         let revision = FileRevision::open_checked(&source, &hash)?;
         revision.apply(&edits)?;
-        rerender_file(paths, request, &source)?;
+        request.source_hash = Some(source_hash(&fs::read(&source)?));
         Ok(true)
     } else {
         let mut saved = read_annotations_file(&request.path)?;
@@ -1482,52 +1011,9 @@ pub fn parse_range(range: &str) -> Result<(usize, usize), Box<dyn Error>> {
     Ok((start.parse()?, end.parse()?))
 }
 
-pub fn rerender_file(
-    paths: &Paths,
-    request: &mut Handoff,
-    source: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let updated = fs::read_to_string(source)?;
-    if request.path == source {
-        // The page is the Markdown itself (the native viewer): nothing to render.
-        request.source_hash = Some(source_hash(updated.as_bytes()));
-        return Ok(());
-    }
-    let config_dir = paths.config_dir();
-    let settings = config_dir
-        .as_deref()
-        .map(crate::settings::Settings::load_from)
-        .transpose()?
-        .unwrap_or_default();
-    let rendered = crate::render::render_with_paths(
-        &updated,
-        crate::render::RenderMode::File,
-        &settings.questions.headings,
-        paths,
-    );
-    let html = crate::render::page_with_paths(&rendered, "", paths);
-    let cache = request
-        .path
-        .parent()
-        .ok_or("page has no parent directory")?;
-    fs::write(
-        &request.path,
-        crate::render::externalize_assets(&html, cache, paths)?,
-    )?;
-    request.source_hash = Some(source_hash(updated.as_bytes()));
-    Ok(())
-}
-
-pub fn wake_message(page: &Path, message: &str) -> String {
-    format!(
-        "{message}\n\nThis feedback is complete; only run `limpid-core feedback {}` if something is unclear.",
-        page.display()
-    )
-}
-
 pub fn deliver_or_wake(
     paths: &Paths,
-    request: &Handoff,
+    request: &FeedbackPage,
     message: &str,
 ) -> Result<(), Box<dyn Error>> {
     let settings = load_settings(paths)?;
@@ -1544,7 +1030,7 @@ fn load_settings(paths: &Paths) -> Result<crate::settings::Settings, Box<dyn Err
 /// A page imported over the bridge is a read-only preview until the return
 /// path exists; it must never reach a local reply command, clipboard or
 /// listener.
-fn delivery_meta(request: &Handoff) -> Result<serde_json::Value, Box<dyn Error>> {
+fn delivery_meta(request: &FeedbackPage) -> Result<serde_json::Value, Box<dyn Error>> {
     let meta = page_meta(request)?;
     if meta.get("remote").is_some_and(|remote| !remote.is_null()) {
         return Err("remote page preview: submission is unavailable".into());
@@ -1553,7 +1039,7 @@ fn delivery_meta(request: &Handoff) -> Result<serde_json::Value, Box<dyn Error>>
 }
 
 pub fn deliver_or_wake_with(
-    request: &Handoff,
+    request: &FeedbackPage,
     message: &str,
     command: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -1577,13 +1063,13 @@ pub fn deliver_or_wake_with(
     deliver_with_command(request, message, command)
 }
 
-pub fn deliver(paths: &Paths, request: &Handoff, message: &str) -> Result<(), Box<dyn Error>> {
+pub fn deliver(paths: &Paths, request: &FeedbackPage, message: &str) -> Result<(), Box<dyn Error>> {
     let settings = load_settings(paths)?;
     deliver_with_command(request, message, &settings.reply.command)
 }
 
 pub fn deliver_with_command(
-    request: &Handoff,
+    request: &FeedbackPage,
     message: &str,
     command: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -1607,7 +1093,6 @@ pub fn deliver_with_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::Scheme;
     #[cfg(unix)]
     use std::os::unix::net::UnixListener;
 
@@ -1908,117 +1393,11 @@ mod tests {
         fs::remove_file(path).unwrap();
     }
 
-    #[test]
-    fn agent_replies_round_trip() {
-        let path = std::env::temp_dir().join(format!("limpid-replies-{}.json", std::process::id()));
-        let mut replies = AgentReplies::default();
-        replies.replies.insert("q1".into(), "SQLite".into());
-        replies.comments.insert(
-            "12-34".into(),
-            Comment {
-                text: "Fix this".into(),
-                quote: "Use the existing pool".into(),
-                start_line: 42,
-                end_line: 48,
-            },
-        );
-        replies.save(&path).unwrap();
-        assert_eq!(AgentReplies::load(&path).unwrap(), replies);
-        fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn embedded_annotations_round_trip() {
-        let mut replies = AgentReplies::default();
-        replies.replies.insert("q1".into(), "SQLite".into());
-        replies.comments.insert(
-            "turn-0:12-34".into(),
-            Comment {
-                text: "Fix <this> & that".into(),
-                quote: "Use the existing pool".into(),
-                start_line: 42,
-                end_line: 48,
-            },
-        );
-        let page = write_annotations("<html><body><p>Body</p></body></html>", &replies);
-        assert!(page.contains("<p>Body</p>"));
-        assert!(!page.contains("Fix <this>"));
-        assert_eq!(read_annotations(&page), replies);
-        let again = write_annotations(&page, &replies);
-        assert_eq!(read_annotations(&again), replies);
-        assert_eq!(again.matches("limpid-annotations").count(), 1);
-    }
-
-    #[test]
-    fn missing_annotations_are_empty() {
-        assert_eq!(read_annotations("<html></html>"), AgentReplies::default());
-    }
-
-    #[test]
-    fn composes_answered_fields_and_comments_in_source_order() {
-        let mut replies = AgentReplies::default();
-        replies.replies.insert("q10".into(), "later".into());
-        replies.replies.insert("q2".into(), "no".into());
-        replies.replies.insert("q1".into(), "SQLite".into());
-        replies.comments.insert(
-            "42-48".into(),
-            Comment {
-                text: "this leaks".into(),
-                quote: "Use the existing pool".into(),
-                start_line: 42,
-                end_line: 48,
-            },
-        );
-        assert_eq!(
-            compose_message("Plan", "claude", "turn 0", &replies),
-            "re: Plan (claude, turn 0)\nq1: SQLite\nq2: no\nq10: later\n\"Use the existing pool\" (L42-48): user commented: \"this leaks\""
-        );
-    }
-
-    #[test]
-    fn composes_agent_comments_in_displayed_turn_order() {
-        let mut replies = AgentReplies::default();
-        for (key, text) in [
-            ("turn-0:50-60", "newer late"),
-            ("turn-1:40-50", "older late"),
-            ("turn-0:10-20", "newer early"),
-            ("turn-1:5-10", "older early"),
-        ] {
-            replies.comments.insert(
-                key.into(),
-                Comment {
-                    text: text.into(),
-                    quote: text.into(),
-                    start_line: 1,
-                    end_line: 1,
-                },
-            );
-        }
-        let message = compose_message("Plan", "codex", "turns 0–1", &replies);
-        let comments = message
-            .lines()
-            .filter(|line| line.starts_with('"'))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            comments,
-            [
-                "\"older early\" (turn 1, L1-1): user commented: \"older early\"",
-                "\"older late\" (turn 1, L1-1): user commented: \"older late\"",
-                "\"newer early\" (turn 0, L1-1): user commented: \"newer early\"",
-                "\"newer late\" (turn 0, L1-1): user commented: \"newer late\"",
-            ]
-        );
-    }
-
-    fn compose_handoff(page: &Path) -> Handoff {
-        Handoff {
+    fn compose_handoff(page: &Path) -> FeedbackPage {
+        FeedbackPage {
             path: page.to_path_buf(),
-            theme: Scheme::Dark,
             source: None,
             source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         }
     }
 
@@ -2029,33 +1408,10 @@ mod tests {
     }
 
     #[test]
-    fn should_lead_the_composed_message_with_a_file_link_naming_the_ordinal_and_excerpt() {
-        let directory = scratch_dir("compose-link");
-        let page = directory.join("claude-ab12 copy.html");
-        fs::write(&page, "<html></html>").unwrap();
-        fs::write(
-            page.with_extension("meta.json"),
-            r#"{"agent":"claude","turn_spec":"3","turn_ordinal":12,
-                "turn_excerpt":"First line of it…","session_id":"s"}"#,
-        )
-        .unwrap();
-        let message = compose_for_page(&compose_handoff(&page), "Plan", &one_reply()).unwrap();
-        let url = crate::page_meta::file_url(&page);
-        assert!(url.contains("claude-ab12%20copy.html"), "{url}");
-        assert_eq!(
-            message,
-            format!(
-                "[turn 3 · response #12 · \"First line of it…\"]({url})\nre: Plan (claude, turn 3)\nq1: SQLite"
-            )
-        );
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
     fn should_lead_copied_feedback_with_one_link_when_the_page_is_an_agent_page() {
         let directory = scratch_dir("copy-agent-link");
-        let page = directory.join("claude-cd34.html");
-        fs::write(&page, "<html></html>").unwrap();
+        let page = directory.join("claude-cd34.md");
+        fs::write(&page, "# Answer\n").unwrap();
         fs::write(
             page.with_extension("meta.json"),
             r#"{"agent":"claude","turn_spec":"1","turn_ordinal":4,"session_id":"s"}"#,
@@ -2068,26 +1424,6 @@ mod tests {
     }
 
     #[test]
-    fn should_label_the_link_turn_n_when_the_meta_lacks_turn_ordinal() {
-        let directory = scratch_dir("compose-old-meta");
-        let page = directory.join("claude-old.html");
-        fs::write(&page, "<html></html>").unwrap();
-        fs::write(
-            page.with_extension("meta.json"),
-            r#"{"agent":"claude","session_id":"s","turn_spec":"2","source":null}"#,
-        )
-        .unwrap();
-        let message = compose_for_page(&compose_handoff(&page), "Plan", &one_reply()).unwrap();
-        let first = message.lines().next().unwrap();
-        assert_eq!(
-            first,
-            format!("[turn 2]({})", crate::page_meta::file_url(&page))
-        );
-        assert_eq!(message.lines().nth(1), Some("re: Plan (claude, turn 2)"));
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
     fn should_not_add_a_link_when_the_page_is_a_plain_file() {
         let directory = scratch_dir("compose-file");
         let page = directory.join("notes.md");
@@ -2095,13 +1431,6 @@ mod tests {
         let message = compose_for_page(&compose_handoff(&page), "Notes", &one_reply()).unwrap();
         assert_eq!(message, "re: Notes (file, file)\nq1: SQLite");
         fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn truncates_quotes_on_word_boundaries() {
-        assert_eq!(truncate_words("one two three", 100), "one two three");
-        assert_eq!(truncate_words("aaaa bbbb cccc dddd", 10), "aaaa bbbb…");
-        assert_eq!(truncate_words("supercalifragilistic", 5), "super…");
     }
 
     #[test]
@@ -2237,19 +1566,19 @@ mod tests {
     }
 
     #[test]
-    fn agent_handoff_saves_fields_and_comments_for_review() {
+    fn should_save_and_send_feedback_when_given_only_the_page_it_is_for() {
         let directory = std::env::temp_dir().join(format!(
             "limpid-core-replies-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
         fs::create_dir_all(&directory).unwrap();
-        let page = directory.join("agent.html");
+        let page = directory.join("agent.md");
         let meta = directory.join("agent.meta.json");
         let delivered = directory.join("delivered.txt");
         let context = directory.join("context.txt");
         let source = directory.join("transcript.jsonl");
-        fs::write(&page, "<html></html>").unwrap();
+        fs::write(&page, "# Answer\n").unwrap();
         fs::write(
             &meta,
             serde_json::to_vec(&serde_json::json!({
@@ -2261,30 +1590,20 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let mut request = Handoff {
+        let mut request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: None,
             source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
 
-        assert!(!save_reply(&Paths::default(), &mut request, "q1", "Use SQLite", "10-20").unwrap());
-        assert!(
-            !save_comment(
-                &Paths::default(),
-                &mut request,
-                "30-40",
-                "t0",
-                "quoted",
-                "Check size",
-                3,
-                4
-            )
-            .unwrap()
-        );
+        let value = serde_json::json!({
+            "replies": {"q1": "Use SQLite"},
+            "comments": [{
+                "src": "30-40", "turn": "t0", "quote": "quoted", "text": "Check size",
+                "lineStart": 3, "lineEnd": 4,
+            }],
+        });
+        assert!(!save_pending(&mut request, &value).unwrap());
         let stored = read_annotations_file(&page).unwrap();
         assert_eq!(stored.replies["q1"], "Use SQLite");
         assert_eq!(stored.comments["t0:30-40"].text, "Check size");
@@ -2309,16 +1628,7 @@ mod tests {
         fs::remove_file(context).unwrap();
         fs::remove_file(delivered).unwrap();
         fs::remove_file(meta).unwrap();
-        fs::remove_file(page).unwrap();
-        fs::remove_dir(directory).unwrap();
-    }
-
-    #[test]
-    fn wake_message_appends_the_pull_command() {
-        assert_eq!(
-            wake_message(Path::new("/tmp/page.html"), "q1: yes"),
-            "q1: yes\n\nThis feedback is complete; only run `limpid-core feedback /tmp/page.html` if something is unclear."
-        );
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[cfg(unix)]
@@ -2334,19 +1644,15 @@ mod tests {
             std::thread::current().id()
         ));
         fs::create_dir_all(&directory).unwrap();
-        let page = directory.join("agent.html");
-        fs::write(&page, "<html></html>").unwrap();
+        let page = directory.join("agent.md");
+        fs::write(&page, "# Answer\n").unwrap();
         let meta = directory.join("agent.meta.json");
         let delivered = directory.join("delivered.txt");
         let command = format!("cat > '{}'", delivered.display());
-        let request = Handoff {
+        let request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: None,
             source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
 
         let socket = directory.join("wake.sock");
@@ -2400,7 +1706,7 @@ mod tests {
     #[cfg(unix)]
     struct DeliveryFixture {
         directory: PathBuf,
-        request: Handoff,
+        request: FeedbackPage,
         delivered: PathBuf,
     }
 
@@ -2432,14 +1738,10 @@ mod tests {
             saved.save(&sidecar_path(&page)).unwrap();
             Self {
                 delivered: directory.join("delivered.txt"),
-                request: Handoff {
+                request: FeedbackPage {
                     path: page,
-                    theme: Scheme::Dark,
                     source: None,
                     source_hash: None,
-                    source_backed: false,
-                    args: Vec::new(),
-                    cwd: None,
                 },
                 directory,
             }
@@ -2583,7 +1885,6 @@ mod tests {
         assert!(error.contains("no agent is listening"), "{error}");
         assert!(error.contains("command failed"), "{error}");
         assert!(feedback_changed(&fixture.request).unwrap());
-        assert!(deliver_changed_with(&fixture.request, "Answer", "exit 3").is_err());
     }
 
     #[cfg(unix)]
@@ -2651,7 +1952,7 @@ mod tests {
         assert_eq!(meta_after_failure["last_delivery"]["via"], "none");
         assert!(meta_after_failure["last_delivery"]["error"].is_string());
         assert_eq!(lines.len(), 2, "an unchanged send is not an attempt");
-        let page = fixture.directory.join("agent.html");
+        let page = fixture.directory.join("agent.md");
         for line in &lines {
             assert_eq!(line["page"], page.to_str().unwrap());
             assert_eq!(line["agent"], "claude");
@@ -2686,26 +1987,22 @@ mod tests {
             std::thread::current().id()
         ));
         fs::create_dir_all(&directory).unwrap();
-        let page = directory.join("agent.html");
+        let page = directory.join("agent.md");
         fs::write(
-            &page,
-            r#"<html><body><script type="application/json" id="limpid-annotations">{"replies":{"q9":"old"},"comments":{}}</script></body></html>"#,
+            sidecar_path(&page),
+            r#"{"replies":{"q9":"old"},"comments":{}}"#,
         )
         .unwrap();
-        let mut request = Handoff {
+        let mut request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: None,
             source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
         let value = serde_json::json!({
             "replies": {"q1": "SQLite", "q9": "new"},
             "comments": [{"src": "10-20", "turn": "turn-0", "lineStart": 1, "lineEnd": 2, "quote": "q", "text": "fix"}],
         });
-        assert!(!save_pending(&Paths::default(), &mut request, &value).unwrap());
+        assert!(!save_pending(&mut request, &value).unwrap());
         let saved = read_annotations_file(&page).unwrap();
         assert_eq!(saved.replies["q1"], "SQLite");
         assert_eq!(saved.replies["q9"], "new");
@@ -2721,20 +2018,24 @@ mod tests {
             std::thread::current().id()
         ));
         fs::create_dir_all(&directory).unwrap();
-        let page = directory.join("agent.html");
-        let request = Handoff {
+        let page = directory.join("agent.md");
+        let request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: None,
             source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
         assert!(!has_feedback(&request).unwrap());
-        fs::write(&page, r#"<html><body><script type="application/json" id="limpid-annotations">{"replies":{"q1":"  "},"comments":{}}</script></body></html>"#).unwrap();
+        fs::write(
+            sidecar_path(&page),
+            r#"{"replies":{"q1":"  "},"comments":{}}"#,
+        )
+        .unwrap();
         assert!(!has_feedback(&request).unwrap());
-        fs::write(&page, r#"<html><body><script type="application/json" id="limpid-annotations">{"replies":{},"comments":{"1-2":{"text":"note","quote":"q","start_line":1,"end_line":1}}}</script></body></html>"#).unwrap();
+        fs::write(
+            sidecar_path(&page),
+            r#"{"replies":{},"comments":{"1-2":{"text":"note","quote":"q","start_line":1,"end_line":1}}}"#,
+        )
+        .unwrap();
         assert!(has_feedback(&request).unwrap());
         fs::remove_dir_all(directory).unwrap();
     }
@@ -2750,15 +2051,11 @@ mod tests {
         let source = directory.join("questions.md");
         let markdown = "## Questions\n\n1. Pick?\n   - SQLite\n   - Postgres\n\nTail.\n";
         fs::write(&source, markdown).unwrap();
-        let page = directory.join("questions.html");
-        let mut request = Handoff {
+        let page = directory.join("questions.md");
+        let mut request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: Some(source.clone()),
             source_hash: Some(source_hash(markdown.as_bytes())),
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
         let pick = markdown.find("SQLite").unwrap() + "SQLite".len();
         let value = serde_json::json!({
@@ -2768,12 +2065,7 @@ mod tests {
                 {"src": format!("0-{}", markdown.len()), "turn": "", "lineStart": 7, "lineEnd": 7, "quote": "Tail.", "text": "tail note"},
             ],
         });
-        assert!(save_pending(&Paths::default(), &mut request, &value).unwrap());
-        assert!(
-            fs::read_to_string(&page)
-                .unwrap()
-                .contains("question-field")
-        );
+        assert!(save_pending(&mut request, &value).unwrap());
         let saved = fs::read_to_string(&source).unwrap();
         let parsed = from_file_annotations(&saved);
         assert_eq!(parsed.replies["q1"], "SQLite");
@@ -2784,7 +2076,6 @@ mod tests {
         fs::write(&source, format!("{saved}\nexternal\n")).unwrap();
         assert!(
             save_pending(
-                &Paths::default(),
                 &mut request,
                 &serde_json::json!({"replies": {"q1": "later"}, "comments": []})
             )
@@ -2804,15 +2095,11 @@ mod tests {
         let source = directory.join("notes.md");
         let markdown = "## Heading\n\nBody.\n\n<!-- limpid comment\nFirst\n-->\n";
         fs::write(&source, markdown).unwrap();
-        let page = directory.join("notes.html");
-        let mut request = Handoff {
+        let page = directory.join("notes.md");
+        let mut request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: Some(source.clone()),
             source_hash: Some(source_hash(markdown.as_bytes())),
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
         let start = markdown.find("<!-- limpid comment").unwrap();
         let end = markdown[start..].find("-->").unwrap() + start + "-->".len();
@@ -2821,7 +2108,7 @@ mod tests {
             "comments": [{"key": format!("file:{start}-{end}"), "src": format!("{start}-{end}"), "turn": "", "text": "Edited", "quote": "Body."}],
             "deletions": [],
         });
-        assert!(save_pending(&Paths::default(), &mut request, &value).unwrap());
+        assert!(save_pending(&mut request, &value).unwrap());
         let saved = fs::read_to_string(&source).unwrap();
         assert_eq!(saved.matches("<!-- limpid comment").count(), 1);
         assert_eq!(
@@ -2841,14 +2128,14 @@ mod tests {
             "comments": [],
             "deletions": [format!("file:{start}-{end}")],
         });
-        assert!(save_pending(&Paths::default(), &mut request, &value).unwrap());
+        assert!(save_pending(&mut request, &value).unwrap());
         let saved = fs::read_to_string(&source).unwrap();
         assert!(!saved.contains("limpid comment"));
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn file_handoff_restores_edited_reply_and_rejects_stale_source() {
+    fn should_replace_an_edited_reply_and_refuse_a_stale_source_when_saving() {
         let directory = std::env::temp_dir().join(format!(
             "limpid-core-file-reply-{}-{:?}",
             std::process::id(),
@@ -2856,44 +2143,28 @@ mod tests {
         ));
         fs::create_dir_all(&directory).unwrap();
         let source = directory.join("questions.md");
-        let page = directory.join("questions.html");
         let markdown = "## Questions\n\n1. Pick?\n   - SQLite\n   - Postgres\n";
         fs::write(&source, markdown).unwrap();
-        let mut request = Handoff {
-            path: page.clone(),
-            theme: Scheme::Dark,
+        let mut request = FeedbackPage {
+            path: source.clone(),
             source: Some(source.clone()),
             source_hash: Some(source_hash(markdown.as_bytes())),
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
-        assert!(
-            save_reply(
-                &Paths::default(),
-                &mut request,
-                "q1",
-                "SQLite",
-                &format!("0-{}", markdown.len())
-            )
-            .unwrap()
-        );
-        assert!(
-            fs::read_to_string(&page)
-                .unwrap()
-                .contains("class=\"question-reply\" aria-label=\"Reply\">SQLite</div>")
-        );
-        assert!(save_reply(&Paths::default(), &mut request, "q1", "Postgres", "0-0").unwrap());
+        let mut save =
+            |text: &str| save_pending(&mut request, &serde_json::json!({"replies": {"q1": text}}));
+        assert!(save("SQLite").unwrap());
+        assert!(save("Postgres").unwrap());
         let saved = fs::read_to_string(&source).unwrap();
         assert_eq!(saved.matches("<!-- limpid reply q1").count(), 1);
         assert_eq!(from_file_annotations(&saved).replies["q1"], "Postgres");
+        fs::write(&source, format!("{saved}\nExternal edit\n")).unwrap();
+        assert!(save("stale").is_err());
+        fs::write(&source, &saved).unwrap();
         assert!(
             compose_review(&request, "Questions")
                 .unwrap()
                 .contains("q1: Postgres")
         );
-        fs::write(&source, format!("{saved}\nExternal edit\n")).unwrap();
-        assert!(save_reply(&Paths::default(), &mut request, "q1", "stale", "0-0").is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -2908,51 +2179,18 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_replies_in_a_sidecar_when_the_page_is_not_html() {
-        let directory = scratch_dir("sidecar");
-        let page = directory.join("agent.md");
-        fs::write(&page, "## Questions\n\n1. Pick?\n").unwrap();
-        let mut replies = AgentReplies::default();
-        replies.replies.insert("q1".into(), "SQLite".into());
-        write_annotations_file(&page, &replies).unwrap();
-        assert_eq!(
-            fs::read_to_string(&page).unwrap(),
-            "## Questions\n\n1. Pick?\n",
-            "the page itself must not be touched"
-        );
-        assert!(directory.join("agent.replies.json").exists());
-        assert_eq!(read_annotations_file(&page).unwrap(), replies);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn should_read_empty_replies_when_the_sidecar_does_not_exist() {
-        let directory = scratch_dir("nosidecar");
-        let page = directory.join("fresh.md");
-        assert_eq!(
-            read_annotations_file(&page).unwrap(),
-            AgentReplies::default()
-        );
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
     fn should_not_overwrite_the_markdown_when_the_page_is_the_source() {
         let directory = scratch_dir("selfsource");
         let page = directory.join("notes.md");
         fs::write(&page, "## Questions\n\n1. Pick?\n").unwrap();
         let hash = source_hash(&fs::read(&page).unwrap());
-        let mut request = Handoff {
+        let mut request = FeedbackPage {
             path: page.clone(),
-            theme: Scheme::Dark,
             source: Some(page.clone()),
             source_hash: Some(hash),
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
         };
         let value = serde_json::json!({"replies": {"q1": "yes"}});
-        assert!(save_pending(&Paths::default(), &mut request, &value).unwrap());
+        assert!(save_pending(&mut request, &value).unwrap());
         let written = fs::read_to_string(&page).unwrap();
         assert!(written.starts_with("## Questions"), "{written}");
         assert!(written.contains("limpid reply q1"), "{written}");

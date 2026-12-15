@@ -29,7 +29,8 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: a page is named by its `.md` path, not an `.html` one.
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);

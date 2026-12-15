@@ -1,5 +1,4 @@
-//! Colours, sizes and font families for the viewer. The values mirror the two
-//! `:root` blocks in `limpid-core`'s `page.css`.
+//! Colours, sizes and font families for the viewer, in a dark and a light scheme.
 
 use limpid_core::{settings::Settings, transport::Scheme};
 
@@ -102,7 +101,7 @@ pub struct Theme {
     pub surface: Color,
     pub raised: Color,
     pub ink: Color,
-    /// Bold and italic text: page.css `strong` and `em`.
+    /// Bold and italic text.
     pub strong: Color,
     pub emph: Color,
     pub muted: Color,
@@ -203,7 +202,7 @@ impl Theme {
             surface: rgb(0xf0eee8),
             raised: rgb(0xe8e6df),
             ink: rgb(0x20252a),
-            // page.css has no light value; #fff would vanish on this page.
+            // The dark scheme's #fff would vanish on this page.
             strong: rgb(0x20252a),
             emph: rgb(0x20252a),
             muted: rgb(0x53616c),
@@ -300,7 +299,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_use_page_css_values_when_built_with_defaults() {
+    fn should_use_the_built_in_values_when_built_with_defaults() {
         let theme = Theme::from_settings(&Settings::default(), Scheme::Dark);
         assert_eq!(theme.bg, Color::rgb(0x0c, 0x10, 0x15));
         assert_eq!(theme.font_size, 20.0);
@@ -413,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn should_use_the_page_css_focus_alphas_when_built_with_defaults() {
+    fn should_use_the_built_in_focus_alphas_when_built_with_defaults() {
         let dark = Theme::dark();
         assert_eq!(dark.focus_soft, Color::rgba(124, 222, 199, 15));
         assert_eq!(dark.focus_faint.a, 5);

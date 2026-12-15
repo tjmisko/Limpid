@@ -1,0 +1,14 @@
+title: None
+toc:
+fields:
+blocks:
+  [0] paragraph @ 0..46 "Footnote[^a] and [link](javascript:alert(1)).\n"
+    text "Footnote"
+    footnote-ref "a"
+    text " and "
+    link href="#" title=None
+      text "link"
+    text "."
+  [1] footnote label="a" @ 47..59 "[^a]: Note.\n"
+    [0] paragraph @ 53..59 "Note.\n"
+      text "Note."

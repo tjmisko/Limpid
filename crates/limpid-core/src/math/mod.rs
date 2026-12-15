@@ -131,7 +131,7 @@ impl Formula {
 
 /// Formulas of a Markdown document in order of first appearance, each hash once.
 ///
-/// Dollar signs before digits are currency, as in the page renderer:
+/// Dollar signs before digits are currency, as in the parser:
 /// `$5 and $6` contains no math. Code spans and fenced code never contain math.
 pub fn collect(markdown: &str) -> Vec<Formula> {
     let options = Options::ENABLE_TABLES

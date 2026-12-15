@@ -1,5 +1,5 @@
-//! Block layout for a [`Doc`]: vertical stacking with the margins of
-//! `page.css`, lazy so that only the blocks near the viewport are shaped.
+//! Block layout for a [`Doc`]: vertical stacking with fixed margins,
+//! lazy so that only the blocks near the viewport are shaped.
 //!
 //! All geometry is in device pixels. A block's `rect` is relative to the left
 //! edge of the text column (`x`) and the top of the document (`y`); painting

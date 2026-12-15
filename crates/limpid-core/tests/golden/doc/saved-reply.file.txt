@@ -1,0 +1,12 @@
+title: Some("Questions")
+toc:
+  h2 "Questions" id="questions"
+fields:
+  "q1" in block 1
+blocks:
+  [0] heading level=2 id="questions" anchor="questions" @ 0..13 "## Questions\n"
+    text "Questions"
+  [1] field id="q1" anchor="q1" @ 14..24 "1. Pick?\n\n"
+    prompt
+      text "Pick?"
+  [2] annotation reply field=Some("q1") text="A --> B <script>bad</script>" target=14..24 "1. Pick?\n\n" @ 24..81 "<!-- limpid reply q1\nA -" ... "script>bad</script>\n-->\n"

@@ -1,0 +1,21 @@
+title: Some("Media")
+toc:
+  h1 "Media" id="media"
+fields:
+blocks:
+  [0] heading level=1 id="media" anchor="media" @ 0..8 "# Media\n"
+    text "Media"
+  [1] paragraph @ 9..37 "A PNG that fits the column:\n"
+    text "A PNG that fits the column:"
+  [2] image src="boxes-picture.png" alt="A two colour picture" title=None @ 38..81 "![A two colour picture](boxes-picture.png)\n"
+  [3] paragraph @ 82..111 "A picture that is not there:\n"
+    text "A picture that is not there:"
+  [4] image src="does-not-exist.png" alt="The missing chart" title=None @ 112..153 "![The missing chart](does-not-exist.png)\n"
+  [5] paragraph @ 154..187 "A remote picture is not fetched:\n"
+    text "A remote picture is not fetched:"
+  [6] image src="https://example.com/logo.png" alt="Remote logo" title=None @ 188..233 "![Remote logo](https://example.com/logo.png)\n"
+  [7] paragraph @ 234..247 "An SVG file:\n"
+    text "An SVG file:"
+  [8] image src="boxes-art.svg" alt="Art" title=None @ 248..270 "![Art](boxes-art.svg)\n"
+  [9] paragraph @ 271..293 "Text after the media.\n"
+    text "Text after the media."

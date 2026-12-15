@@ -7,7 +7,7 @@ use limpid_bridge::{
     bridge::{Delivery, OpenPage},
     bridge_import::{Importer, LauncherOpener, import_page},
 };
-use limpid_core::transport::{Handoff, Scheme, view_socket_path};
+use limpid_shared::transport::{Handoff, Scheme, view_socket_path};
 use std::{
     fs,
     io::Read,
@@ -65,13 +65,12 @@ fn should_hand_the_imported_markdown_to_the_native_viewer_when_the_real_launcher
         delivery: Delivery::Remote,
     };
     let imported = import_page(&cache, &page).unwrap();
-    assert!(!imported.page.exists(), "the .html path need not exist");
 
     let receiver = receive_view_handoff(view_socket_path(&directory, Scheme::Dark));
     // The launcher inherits these; the process-wide environment is not touched.
     let launcher = std::process::Command::new(env!("CARGO_BIN_EXE_limpid"))
         .arg("--dark")
-        .arg(&imported.page)
+        .arg(&imported.markdown)
         .env(limpid_platform::dirs::RUNTIME_DIR, &directory)
         .env(limpid_platform::dirs::CACHE_HOME, &directory)
         .env(limpid_platform::dirs::CONFIG_HOME, &directory)

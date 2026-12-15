@@ -2,6 +2,7 @@
 
 use limpid_core::{
     doc::Mode,
+    page_meta::is_agent_page,
     settings::{Settings, ZoomSetting},
     transport::{Handoff, Scheme},
 };
@@ -168,7 +169,7 @@ fn handoff_for(target: &Path, scheme: Scheme) -> Handoff {
     Handoff {
         path: target.to_path_buf(),
         theme: scheme,
-        source: Some(target.to_path_buf()),
+        source: (!is_agent_page(target)).then(|| target.to_path_buf()),
         source_hash: None,
         source_backed: false,
         args: Vec::new(),
@@ -314,7 +315,6 @@ fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(),
     let picker_theme = theme_for(&settings_for_empty, args.scheme);
     let turn_theme = picker_theme.clone();
     let turn_fonts = empty_fonts.clone();
-    let turn_headings = settings_for_empty.questions.headings.clone();
     let turn_proxy = proxy.clone();
     let turn_picker: TurnPickerFactory = Box::new(move |dir: &Path, index_path: PathBuf| {
         let index = limpid_core::turn_index::TurnIndex::load(&index_path)
@@ -322,7 +322,6 @@ fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(),
         let setup = TurnPickerSetup {
             theme: turn_theme.clone(),
             fonts: turn_fonts.clone(),
-            headings: turn_headings.clone(),
             paths: limpid_view::paths::paths(),
             now: unix_now(),
         };

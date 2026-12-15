@@ -10,10 +10,9 @@
 //! SO_PEERCRED and /proc, which other platforms lack, so logouts would wait
 //! on open pages there (issue #5). The helpers also read /proc.
 #![cfg(target_os = "linux")]
-
 #![cfg(unix)]
 
-use limpid_core::transport::{Handoff, Scheme, view_socket_path};
+use limpid_shared::transport::{Handoff, Scheme, view_socket_path};
 use std::{
     fs,
     io::{Read, Write},
@@ -411,15 +410,14 @@ fn ssh_clients_for(runtime: &Path) -> Vec<u32> {
 fn remote_page(dir: &Path, name: &str, markdown: &str, session: &str) -> PathBuf {
     let pages = dir.join("remote-pages");
     fs::create_dir_all(&pages).unwrap();
-    let html = pages.join(format!("{name}.html"));
-    fs::write(&html, "<html></html>").unwrap();
-    fs::write(pages.join(format!("{name}.md")), markdown).unwrap();
+    let agent_file = pages.join(format!("{name}.md"));
+    fs::write(&agent_file, markdown).unwrap();
     fs::write(
         pages.join(format!("{name}.meta.json")),
         format!(r#"{{"agent":"claude","session_id":"{session}"}}"#),
     )
     .unwrap();
-    html
+    agent_file
 }
 
 #[test]
@@ -432,11 +430,11 @@ fn should_open_the_page_locally_and_log_out_cleanly_when_remote_limpid_runs_with
     let launcher = isolated_binary(&dir);
     let _serve = Serve::start(&dir, &launcher);
     let markdown = "# Remote plan\n\nnaïve 日本語\n\n## Questions\n\n1. Which?\n   - A\n";
-    let html = remote_page(&dir, "claude-1", markdown, "sess-ssh");
+    let agent_file = remote_page(&dir, "claude-1", markdown, "sess-ssh");
     let script = format!(
         "start=$(date +%s)\n{LIMPID} --source-backed {page}\necho OPEN_STATUS=$?\n\
          echo ELAPSED=$(( $(date +%s) - start ))\nexit\n",
-        page = html.display()
+        page = agent_file.display()
     );
     let started = Instant::now();
     let outcome = login(&dir, &sshd.client_args(), &script);
@@ -486,7 +484,7 @@ fn should_open_the_page_locally_and_log_out_cleanly_when_remote_limpid_runs_with
     );
     assert_eq!(
         meta["remote"]["remote_path"],
-        html.canonicalize().unwrap().to_str().unwrap()
+        agent_file.canonicalize().unwrap().to_str().unwrap()
     );
     assert_nothing_left_behind(&dir, &outcome.socket);
     fs::remove_dir_all(dir).unwrap();
@@ -551,10 +549,10 @@ fn should_report_the_missing_forward_when_the_server_refuses_forwarding() {
     let viewer = FakeViewer::start(&dir);
     let launcher = isolated_binary(&dir);
     let _serve = Serve::start(&dir, &launcher);
-    let html = remote_page(&dir, "p", "# Page\n", "sess-x");
+    let agent_file = remote_page(&dir, "p", "# Page\n", "sess-x");
     let script = format!(
         "{LIMPID} --source-backed {}\necho OPEN_STATUS=$?\nexit\n",
-        html.display()
+        agent_file.display()
     );
     // ssh warns about the refused forward and logs in anyway.
     let outcome = login(&dir, &sshd.client_args(), &script);
@@ -601,10 +599,10 @@ fn should_fail_the_remote_open_and_stay_logged_in_when_no_local_viewer_is_instal
     // beside the launcher, so the local launch fails.
     let launcher = isolated_binary(&dir);
     let _serve = Serve::start(&dir, &launcher);
-    let html = remote_page(&dir, "p", "# Page\n", "sess-x");
+    let agent_file = remote_page(&dir, "p", "# Page\n", "sess-x");
     let script = format!(
         "{LIMPID} --source-backed {}\necho OPEN_STATUS=$?\nexit\n",
-        html.display()
+        agent_file.display()
     );
     let outcome = login(&dir, &sshd.client_args(), &script);
     assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
@@ -633,13 +631,13 @@ fn should_report_missing_forwarding_when_the_relay_cannot_reach_its_socket() {
     let _viewer = FakeViewer::start(&dir);
     let launcher = isolated_binary(&dir);
     let _serve = Serve::start(&dir, &launcher);
-    let html = remote_page(&dir, "p", "# Page\n", "sess-x");
+    let agent_file = remote_page(&dir, "p", "# Page\n", "sess-x");
     // A login whose route points at a socket nobody listens on.
     let missing = dir.join(format!("no-such-{}.sock", std::process::id()));
     let script = format!(
         "LIMPID_BRIDGE_SOCKET={} {LIMPID} {}\necho OPEN_STATUS=$?\nexit\n",
         missing.display(),
-        html.display()
+        agent_file.display()
     );
     let outcome = login(&dir, &sshd.client_args(), &script);
     assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
@@ -664,12 +662,12 @@ fn should_save_feedback_to_the_remote_page_when_the_local_copy_is_pushed_over_ss
     let launcher = isolated_binary(&dir);
     let _serve = Serve::start(&dir, &launcher);
     let markdown = "# Remote plan\n\nnaïve 日本語\n\n## Questions\n\n1. Which?\n   - A\n";
-    let html = remote_page(&dir, "claude-save", markdown, "sess-save");
+    let agent_file = remote_page(&dir, "claude-save", markdown, "sess-save");
     let flag = dir.join("pushed");
     let script = format!(
         "{LIMPID} --source-backed {page}\necho OPEN_STATUS=$?\n\
          while [ ! -f {flag} ]; do sleep 0.1; done\nexit\n",
-        page = html.display(),
+        page = agent_file.display(),
         flag = flag.display()
     );
     let args = sshd.client_args();
@@ -688,13 +686,13 @@ fn should_save_feedback_to_the_remote_page_when_the_local_copy_is_pushed_over_ss
             .unwrap();
     let origin = &meta["remote"];
     // What the viewer's :w does: save the local copy, then ask to push it.
-    let mut replies = limpid_core::replies::AgentReplies::default();
+    let mut replies = limpid_shared::replies::AgentReplies::default();
     replies
         .replies
         .insert("q1".into(), "A, naïve 日本語".into());
     replies
-        .save(&limpid_core::replies::sidecar_path(
-            &handoff.path.with_extension("html"),
+        .save(&limpid_shared::replies::sidecar_path(
+            &handoff.path.with_extension("agent_file"),
         ))
         .unwrap();
     let request = limpid_bridge::bridge_push::PushRequest {
@@ -712,10 +710,10 @@ fn should_save_feedback_to_the_remote_page_when_the_local_copy_is_pushed_over_ss
         limpid_bridge::bridge_push::PushState::RemoteSaved,
         "{reply:?}"
     );
-    let remote = limpid_bridge::bridge_save::read_feedback(&html).unwrap();
+    let remote = limpid_bridge::bridge_save::read_feedback(&agent_file).unwrap();
     assert_eq!(remote, replies, "the remote page holds the feedback");
     assert_eq!(
-        limpid_bridge::bridge_save::read_revision(&html)
+        limpid_bridge::bridge_save::read_revision(&agent_file)
             .unwrap()
             .revision,
         1
@@ -735,7 +733,7 @@ fn should_save_feedback_to_the_remote_page_when_the_local_copy_is_pushed_over_ss
 // ---- stage 6: concurrency, failures, recovery and measurement --------------
 
 use limpid_bridge::bridge_push::{PushReply, PushRequest, PushState, request_push};
-use limpid_core::replies::{AgentReplies, sidecar_path};
+use limpid_shared::replies::{AgentReplies, sidecar_path};
 
 /// One desktop: its own runtime and cache directories, viewer and launcher.
 struct Client {
@@ -826,7 +824,7 @@ fn feedback(pairs: &[(&str, &str)]) -> AgentReplies {
 /// login's launcher to push it.
 fn viewer_saves(handoff: &Handoff, replies: &AgentReplies, submit: bool) -> (PushReply, Duration) {
     replies
-        .save(&sidecar_path(&handoff.path.with_extension("html")))
+        .save(&sidecar_path(&handoff.path.with_extension("agent_file")))
         .unwrap();
     let origin = origin_of(handoff);
     let request = PushRequest {
@@ -864,15 +862,15 @@ fn should_keep_two_clients_apart_and_refuse_the_stale_one_when_both_open_the_sam
         return;
     };
     let (one, two) = (Client::new("client-one"), Client::new("client-two"));
-    let html = remote_page(
+    let agent_file = remote_page(
         &one.dir,
         "shared",
         "# Shared\n\n## Questions\n\n1. Which?\n",
         "sess-shared",
     );
     let (flag_one, flag_two) = (one.dir.join("done"), two.dir.join("done"));
-    let first = one.login(&sshd, open_script(&[&html], &flag_one));
-    let second = two.login(&sshd, open_script(&[&html], &flag_two));
+    let first = one.login(&sshd, open_script(&[&agent_file], &flag_one));
+    let second = two.login(&sshd, open_script(&[&agent_file], &flag_two));
     let (handoff_one, handoff_two) = (
         one.wait_for_handoffs(1).remove(0),
         two.wait_for_handoffs(1).remove(0),
@@ -894,12 +892,15 @@ fn should_keep_two_clients_apart_and_refuse_the_stale_one_when_both_open_the_sam
         reply.describe()
     );
     assert_eq!(
-        limpid_bridge::bridge_save::read_feedback(&html).unwrap(),
+        limpid_bridge::bridge_save::read_feedback(&agent_file).unwrap(),
         feedback(&[("q1", "from one")]),
         "the second client did not overwrite the first"
     );
     assert_eq!(
-        AgentReplies::load(&sidecar_path(&handoff_two.path.with_extension("html"))).unwrap(),
+        AgentReplies::load(&sidecar_path(
+            &handoff_two.path.with_extension("agent_file")
+        ))
+        .unwrap(),
         feedback(&[("q1", "from two")]),
         "the second client keeps its local copy"
     );
@@ -992,19 +993,19 @@ fn unsent_feedback_survives(name: &str, ending: Ending) {
         return;
     };
     let client = Client::new(&format!("{name}-client"));
-    let html = remote_page(
+    let agent_file = remote_page(
         &client.dir,
         "p",
         "# Plan\n\n## Questions\n\n1. Which?\n",
         "sess-end",
     );
     let flag = client.dir.join("done");
-    let session = client.login(&sshd, open_script(&[&html], &flag));
+    let session = client.login(&sshd, open_script(&[&agent_file], &flag));
     let handoff = client.wait_for_handoffs(1).remove(0);
     let (reply, _) = viewer_saves(&handoff, &feedback(&[("q1", "first")]), false);
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
     feedback(&[("q1", "second, naïve 日本語")])
-        .save(&sidecar_path(&handoff.path.with_extension("html")))
+        .save(&sidecar_path(&handoff.path.with_extension("agent_file")))
         .unwrap();
 
     match ending {
@@ -1046,7 +1047,7 @@ fn unsent_feedback_survives(name: &str, ending: Ending) {
         reply.describe()
     );
     assert_eq!(
-        limpid_bridge::bridge_save::read_feedback(&html).unwrap(),
+        limpid_bridge::bridge_save::read_feedback(&agent_file).unwrap(),
         feedback(&[("q1", "first")]),
         "the remote holds the last acknowledged copy"
     );
@@ -1139,13 +1140,13 @@ fn measure_warm_open_and_feedback_acknowledgment_latency() {
     });
     let pages: Vec<PathBuf> = (0..ROUNDS)
         .map(|index| {
-            let html = remote_page(
+            let agent_file = remote_page(
                 &client.dir,
                 &format!("m{index}"),
                 &format!("# Measure {index}\n\n## Questions\n\n1. Which?\n"),
                 &format!("sess-m{index}"),
             );
-            let meta = html.with_extension("meta.json");
+            let meta = agent_file.with_extension("meta.json");
             fs::write(
                 &meta,
                 format!(
@@ -1154,7 +1155,7 @@ fn measure_warm_open_and_feedback_acknowledgment_latency() {
                 ),
             )
             .unwrap();
-            html
+            agent_file
         })
         .collect();
     let flag = client.dir.join("done");
@@ -1213,7 +1214,7 @@ fn should_serve_a_later_login_when_an_earlier_one_has_ended() {
     };
     let client = Client::new("later-run");
     for round in 0..2 {
-        let html = remote_page(
+        let agent_file = remote_page(
             &client.dir,
             &format!("r{round}"),
             &format!("# Round {round}\n"),
@@ -1221,7 +1222,7 @@ fn should_serve_a_later_login_when_an_earlier_one_has_ended() {
         );
         let script = format!(
             "{LIMPID} --source-backed {}\necho OPEN_STATUS=$?\nexit\n",
-            html.display()
+            agent_file.display()
         );
         let outcome = login(&client.dir, &sshd.client_args(), &script);
         assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
@@ -1242,11 +1243,11 @@ fn should_serve_a_later_login_when_an_earlier_one_has_ended() {
 #[test]
 fn should_name_the_stale_socket_and_the_fix_when_its_login_has_ended() {
     let dir = scratch("stale");
-    let html = remote_page(&dir, "claude-stale", "# Stale\n", "sess");
+    let agent_file = remote_page(&dir, "claude-stale", "# Stale\n", "sess");
     let socket = dir.join("stale.sock");
     drop(UnixListener::bind(&socket).unwrap());
     let output = Command::new(LIMPID)
-        .arg(&html)
+        .arg(&agent_file)
         .env("LIMPID_BRIDGE_SOCKET", &socket)
         .env_remove("LIMPID_BRIDGE_ROUTE")
         .output()

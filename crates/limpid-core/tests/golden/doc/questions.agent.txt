@@ -1,0 +1,26 @@
+title: Some("Questions")
+toc:
+  h2 "Questions" id="questions"
+  h2 "Other" id="other"
+fields:
+  "q1" in block 1
+  "q2" in block 2
+blocks:
+  [0] heading level=2 id="questions" anchor="questions" @ 0..13 "## Questions\n"
+    text "Questions"
+  [1] field id="q1" anchor="q1" @ 14..39 "1. Choose?\n   - A\n   - B\n"
+    prompt
+      text "Choose?"
+    option
+      text "A"
+    option
+      text "B"
+  [2] field id="q2" anchor="q2" @ 39..48 "2. Why?\n\n"
+    prompt
+      text "Why?"
+  [3] heading level=2 id="other" anchor="other" @ 48..57 "## Other\n"
+    text "Other"
+  [4] list ordered=true start=1 @ 58..76 "1. Not a question\n"
+    item
+      [0] paragraph @ 61..75 "Not a question"
+        text "Not a question"

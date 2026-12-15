@@ -639,7 +639,7 @@ impl Nav {
                 selection = Some(Rect::new(focus.x, top, focus.w, bottom - top));
             }
             // Code, tables and diagrams cut through the band; a question
-            // keeps its ring only while it has the cursor, as in client.css.
+            // keeps its ring only while it has the cursor.
             let cursor = &stops[at].src;
             outlined = covered
                 .iter()

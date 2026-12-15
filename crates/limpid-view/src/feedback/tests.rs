@@ -7,10 +7,7 @@ use crate::{
     clipboard::{Clipboard, Paste},
     editor::{EditorError, Grid},
 };
-use limpid_core::{
-    doc::{BlockKind, Doc, Mode, parse},
-    transport::Scheme,
-};
+use limpid_core::doc::{BlockKind, Doc, Mode, parse};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -133,14 +130,10 @@ fn harness_with(name: &str, source: &str, file_backed: bool, settings: &str) -> 
     let page = dir.join("page.md");
     std::fs::write(&page, source).unwrap();
     let settings = Settings::parse(settings).unwrap();
-    let handoff = Handoff {
+    let feedback_page = FeedbackPage {
         path: page.clone(),
-        theme: Scheme::Dark,
         source: file_backed.then(|| page.clone()),
         source_hash: None,
-        source_backed: false,
-        args: Vec::new(),
-        cwd: None,
     };
     let script = Rc::new(RefCell::new(Script {
         running: true,
@@ -168,7 +161,7 @@ fn harness_with(name: &str, source: &str, file_backed: bool, settings: &str) -> 
         data: Some(dir.join("data")),
         ..limpid_core::paths::Paths::default()
     };
-    let mut fb = Feedback::new(handoff, "Plan".into(), &settings)
+    let mut fb = Feedback::new(feedback_page, "Plan".into(), &settings)
         .with_spawner(spawner)
         .with_clipboard(Box::new(ClipboardHandle(clipboard.clone())))
         .with_paths(paths);
@@ -363,7 +356,7 @@ impl Harness {
 
     fn use_native(&mut self) {
         self.fb = Feedback::new(
-            self.fb.handoff().clone(),
+            self.fb.feedback_page().clone(),
             "Plan".into(),
             &Settings::default(),
         )
@@ -750,7 +743,11 @@ fn should_treat_digits_as_options_only_when_the_field_has_some() {
 fn should_number_fields_through_the_actions_handle_when_asked_by_the_page() {
     let mut h = harness(QUESTIONS, false);
     let src = h.field_src("q1");
-    let placeholder = Feedback::new(h.fb.handoff().clone(), "x".into(), &Settings::default());
+    let placeholder = Feedback::new(
+        h.fb.feedback_page().clone(),
+        "x".into(),
+        &Settings::default(),
+    );
     let fb = std::mem::replace(&mut h.fb, placeholder);
     let mut handle = FeedbackHandle(Rc::new(RefCell::new(fb)));
     assert!(handle.digit_selects_option(&src));
@@ -944,8 +941,12 @@ fn should_type_and_save_a_reply_with_the_native_port() {
     use winit::keyboard::{Key, ModifiersState};
 
     let mut h = harness(QUESTIONS, false);
-    h.fb = Feedback::new(h.fb.handoff().clone(), "Plan".into(), &Settings::default())
-        .with_spawner(super::boxes::native_spawner());
+    h.fb = Feedback::new(
+        h.fb.feedback_page().clone(),
+        "Plan".into(),
+        &Settings::default(),
+    )
+    .with_spawner(super::boxes::native_spawner());
     h.fb.index_document(&h.doc.blocks, &h.doc.source);
     h.fb.overlay(&h.doc.blocks);
     h.fb.act(FeedbackAction::OpenReply, Some(&h.field_src("q1")));
@@ -1223,16 +1224,12 @@ fn should_show_what_the_sidecar_already_holds_when_the_page_opens() {
     saved
         .save(&limpid_core::replies::sidecar_path(&page))
         .unwrap();
-    let handoff = Handoff {
+    let feedback_page = FeedbackPage {
         path: page,
-        theme: Scheme::Dark,
         source: None,
         source_hash: None,
-        source_backed: false,
-        args: Vec::new(),
-        cwd: None,
     };
-    let fb = Feedback::new(handoff, "t".into(), &Settings::default());
+    let fb = Feedback::new(feedback_page, "t".into(), &Settings::default());
     assert_eq!(fb.pending().reply("q2"), Some("earlier"));
     assert!(!fb.has_unsaved(), "saved feedback is not unsaved");
     std::fs::remove_dir_all(dir).unwrap();
@@ -1427,10 +1424,10 @@ fn should_keep_the_page_open_with_disconnected_from_agent_session_when_socket_an
     );
     h.fb.tick(Instant::now());
     assert!(h.fb.notice().is_some(), "the notice outlives the next tick");
-    let saved = limpid_core::replies::saved_replies(&h.fb.handoff().clone()).unwrap();
+    let saved = limpid_core::replies::saved_replies(&h.fb.feedback_page().clone()).unwrap();
     assert!(saved.has_feedback(), "recover and a reopen still find it");
     assert!(
-        limpid_core::replies::feedback_changed(h.fb.handoff()).unwrap(),
+        limpid_core::replies::feedback_changed(h.fb.feedback_page()).unwrap(),
         "nothing was recorded as delivered"
     );
     assert!(!h.fb.has_unsaved(), "the save went through");
@@ -1461,7 +1458,7 @@ fn should_close_the_page_and_record_delivery_when_the_reply_command_succeeds() {
             .contains("q1: Postgres")
     );
     assert!(
-        !limpid_core::replies::feedback_changed(h.fb.handoff()).unwrap(),
+        !limpid_core::replies::feedback_changed(h.fb.feedback_page()).unwrap(),
         "the delivery is recorded"
     );
     let log = h.delivery_log();
@@ -1580,7 +1577,7 @@ fn should_clear_the_disconnected_error_when_a_later_wq_is_delivered() {
 
     assert_eq!(h.fb.notice(), None, "the error is gone");
     assert!(h.fb.take_close(), "delivered: the page closes");
-    assert!(!limpid_core::replies::feedback_changed(h.fb.handoff()).unwrap());
+    assert!(!limpid_core::replies::feedback_changed(h.fb.feedback_page()).unwrap());
     let log = h.delivery_log();
     assert_eq!(log.len(), 2);
     assert_eq!(
@@ -1609,7 +1606,7 @@ fn should_close_without_sending_when_q_follows_a_failed_send() {
     assert_eq!(h.delivery_log().len(), 1);
     assert!(limpid_core::replies::sidecar_path(&h.page).exists());
     assert!(
-        limpid_core::replies::feedback_changed(h.fb.handoff()).unwrap(),
+        limpid_core::replies::feedback_changed(h.fb.feedback_page()).unwrap(),
         "the feedback stays on disk, undelivered"
     );
 }
@@ -1865,16 +1862,12 @@ fn should_pass_the_configured_command_and_size_to_the_spawner() {
         seen_in.borrow_mut().push(config.clone());
         Err(EditorError::Spawn(std::io::Error::other("stop here")))
     });
-    let handoff = Handoff {
+    let feedback_page = FeedbackPage {
         path: page,
-        theme: Scheme::Dark,
         source: None,
         source_hash: None,
-        source_backed: false,
-        args: Vec::new(),
-        cwd: None,
     };
-    let mut fb = Feedback::new(handoff, "t".into(), &settings).with_spawner(spawner);
+    let mut fb = Feedback::new(feedback_page, "t".into(), &settings).with_spawner(spawner);
     let doc = parse(QUESTIONS, Mode::File, &settings);
     fb.index_document(&doc.blocks, &doc.source);
     fb.overlay(&doc.blocks);
@@ -1903,16 +1896,12 @@ fn should_flash_a_problem_when_the_sidecar_cannot_be_read() {
     let page = dir.join("p.md");
     std::fs::write(&page, QUESTIONS).unwrap();
     std::fs::write(limpid_core::replies::sidecar_path(&page), "{ not json").unwrap();
-    let handoff = Handoff {
+    let feedback_page = FeedbackPage {
         path: page,
-        theme: Scheme::Dark,
         source: None,
         source_hash: None,
-        source_backed: false,
-        args: Vec::new(),
-        cwd: None,
     };
-    let mut fb = Feedback::new(handoff, "t".into(), &Settings::default());
+    let mut fb = Feedback::new(feedback_page, "t".into(), &Settings::default());
     let flashes = fb.take_flashes();
     assert_eq!(flashes.len(), 1);
     assert!(
@@ -1927,16 +1916,13 @@ fn should_flash_a_problem_when_the_sidecar_cannot_be_read() {
 /// A second window's feedback sharing `h`'s editor host.
 fn second_window(h: &Harness) -> Feedback {
     let settings = Settings::default();
-    let handoff = Handoff {
+    let feedback_page = FeedbackPage {
         path: h.page.clone(),
-        theme: Scheme::Dark,
         source: None,
         source_hash: None,
-        source_backed: false,
-        args: Vec::new(),
-        cwd: None,
     };
-    let mut other = Feedback::new(handoff, "Other".into(), &settings).with_host(h.fb.host.clone());
+    let mut other =
+        Feedback::new(feedback_page, "Other".into(), &settings).with_host(h.fb.host.clone());
     let doc = parse(QUESTIONS, Mode::File, &settings);
     other.index_document(&doc.blocks, &doc.source);
     other.overlay(&doc.blocks);
@@ -1980,8 +1966,12 @@ fn pooled_harness() -> (Harness, SpawnedScripts) {
             grid: Grid::new(40, 6),
         }) as Box<dyn EditorPort>)
     });
-    h.fb = Feedback::new(h.fb.handoff().clone(), "Plan".into(), &Settings::default())
-        .with_spawner(spawner);
+    h.fb = Feedback::new(
+        h.fb.feedback_page().clone(),
+        "Plan".into(),
+        &Settings::default(),
+    )
+    .with_spawner(spawner);
     h.fb.index_document(&h.doc.blocks, &h.doc.source);
     h.fb.overlay(&h.doc.blocks);
     (h, scripts)
@@ -2066,7 +2056,7 @@ fn should_edit_and_save_in_two_real_neovims_at_the_same_time() {
     }
     let mut h = harness(QUESTIONS, false);
     let settings = Settings::parse("[editor]\nmode = 'nvim'\ninit = 'clean'\n").unwrap();
-    h.fb = Feedback::new(h.fb.handoff().clone(), "Plan".into(), &settings);
+    h.fb = Feedback::new(h.fb.feedback_page().clone(), "Plan".into(), &settings);
     h.fb.index_document(&h.doc.blocks, &h.doc.source);
     h.fb.overlay(&h.doc.blocks);
     let mut other = second_window(&h);
@@ -2233,8 +2223,12 @@ fn should_return_from_input_at_once_when_the_editor_answers_late() {
         }) as Box<dyn EditorPort>)
     });
     let mut h = harness(QUESTIONS, false);
-    h.fb = Feedback::new(h.fb.handoff().clone(), "x".into(), &Settings::default())
-        .with_spawner(spawner);
+    h.fb = Feedback::new(
+        h.fb.feedback_page().clone(),
+        "x".into(),
+        &Settings::default(),
+    )
+    .with_spawner(spawner);
     let doc = parse(QUESTIONS, Mode::File, &Settings::default());
     h.fb.index_document(&doc.blocks, &doc.source);
     h.fb.overlay(&doc.blocks);

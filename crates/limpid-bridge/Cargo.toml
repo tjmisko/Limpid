@@ -7,7 +7,7 @@ license.workspace = true
 [target.'cfg(unix)'.dependencies]
 blake3 = "1.8.7"
 libc = "0.2"
-limpid-core = { path = "../limpid-core" }
 limpid-platform = { path = "../limpid-platform" }
+limpid-shared = { path = "../limpid-shared" }
 serde.workspace = true
 serde_json.workspace = true

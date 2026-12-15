@@ -40,9 +40,8 @@ use host::{BeginError, EditorHost, OwnerId, SharedEditor};
 use limpid_core::{
     doc::Block,
     paths::Paths,
-    replies::{self, AgentReplies, CheckedDelivery, RemoteTarget},
+    replies::{self, AgentReplies, CheckedDelivery, FeedbackPage, RemoteTarget},
     settings::{EditorMode, Settings},
-    transport::Handoff,
 };
 use remote::{PUSH_WAIT, PushReply, PushRequest, request_push};
 use review::Review;
@@ -166,7 +165,7 @@ pub enum Focus {
 pub struct Feedback {
     options: FeedbackOptions,
     settings: Settings,
-    handoff: Handoff,
+    feedback_page: FeedbackPage,
     title: String,
     file_backed: bool,
     index: DocIndex,
@@ -227,22 +226,22 @@ impl Drop for Feedback {
 }
 
 impl Feedback {
-    /// `handoff` names the page; with both `source` and `source_hash` set,
+    /// `page` names the page; with both `source` and `source_hash` set,
     /// feedback is written into the Markdown file, else into the page's
     /// sidecar.
-    pub fn new(handoff: Handoff, title: String, settings: &Settings) -> Self {
-        let mut handoff = handoff;
-        if let (Some(source), None) = (&handoff.source, &handoff.source_hash)
+    pub fn new(page: impl Into<FeedbackPage>, title: String, settings: &Settings) -> Self {
+        let mut page = page.into();
+        if let (Some(source), None) = (&page.source, &page.source_hash)
             && let Ok(bytes) = std::fs::read(source)
         {
-            handoff.source_hash = Some(replies::source_hash(&bytes));
+            page.source_hash = Some(replies::source_hash(&bytes));
         }
-        let file_backed = handoff.source.is_some() && handoff.source_hash.is_some();
+        let file_backed = page.source.is_some() && page.source_hash.is_some();
         let mut flashes = Vec::new();
         let saved = match if file_backed {
-            AgentReplies::load(&replies::sidecar_path(&handoff.path))
+            AgentReplies::load(&replies::sidecar_path(&page.path))
         } else {
-            replies::read_annotations_file(&handoff.path)
+            replies::read_annotations_file(&page.path)
         } {
             Ok(saved) => saved,
             Err(error) => {
@@ -262,11 +261,11 @@ impl Feedback {
         };
         let host = EditorHost::shared_default();
         let owner = host.borrow_mut().register();
-        let remote = replies::remote_target(&handoff).ok().flatten();
+        let remote = replies::remote_target(&page).ok().flatten();
         Self {
             options: FeedbackOptions::from_settings(settings),
             settings: settings.clone(),
-            handoff,
+            feedback_page: page,
             title,
             file_backed,
             index: DocIndex::default(),
@@ -341,8 +340,8 @@ impl Feedback {
         self.options
     }
 
-    pub fn handoff(&self) -> &Handoff {
-        &self.handoff
+    pub fn feedback_page(&self) -> &FeedbackPage {
+        &self.feedback_page
     }
 
     pub fn pending(&self) -> &Pending {
@@ -399,7 +398,7 @@ impl Feedback {
     /// The file was read again; keep the revision check in step with it.
     pub fn source_reloaded(&mut self, bytes: &[u8]) {
         if self.file_backed {
-            self.handoff.source_hash = Some(replies::source_hash(bytes));
+            self.feedback_page.source_hash = Some(replies::source_hash(bytes));
         }
     }
 
@@ -997,7 +996,7 @@ impl Feedback {
     }
 
     fn open_review(&mut self) -> ActionResult {
-        let saved = match replies::saved_replies(&self.handoff) {
+        let saved = match replies::saved_replies(&self.feedback_page) {
             Ok(saved) => saved,
             Err(error) => return ActionResult::Failed(format!("review: {error}")),
         };
@@ -1005,7 +1004,7 @@ impl Feedback {
         if !merged.has_feedback() {
             return ActionResult::Nothing("no feedback yet".into());
         }
-        match replies::compose_for_page(&self.handoff, &self.title, &merged) {
+        match replies::compose_for_page(&self.feedback_page, &self.title, &merged) {
             Ok(message) => {
                 self.review = Some(Review::new(message));
                 ActionResult::Done(String::new())
@@ -1024,14 +1023,18 @@ impl Feedback {
 
     fn save_locally(&mut self) -> Result<(), String> {
         let value = self.pending.to_value();
-        let file_backed = replies::save_pending(&crate::paths::paths(), &mut self.handoff, &value)
+        let file_backed = replies::save_pending(&mut self.feedback_page, &value)
             .map_err(|error| error.to_string())?;
         self.pending.saved(file_backed);
         if file_backed {
             self.reload = true;
         }
         self.stale = true;
-        let used = self.handoff.source.as_deref().unwrap_or(&self.handoff.path);
+        let used = self
+            .feedback_page
+            .source
+            .as_deref()
+            .unwrap_or(&self.feedback_page.path);
         limpid_core::recent::touch_or_log(&crate::paths::paths(), used);
         Ok(())
     }
@@ -1085,7 +1088,7 @@ impl Feedback {
             self.pushes.submitting = false;
             self.pushes.close |= reply.submitted();
             if reply.submitted()
-                && let Err(error) = replies::record_delivered(&self.handoff)
+                && let Err(error) = replies::record_delivered(&self.feedback_page)
             {
                 self.flashes
                     .push(format!("could not record the delivery: {error}"));
@@ -1158,14 +1161,14 @@ impl Feedback {
         if self.pushes.submitting {
             return ActionResult::Pending("already sending to the remote session".into());
         }
-        let feedback = match replies::has_feedback(&self.handoff) {
+        let feedback = match replies::has_feedback(&self.feedback_page) {
             Ok(feedback) => feedback,
             Err(error) => return ActionResult::Failed(error.to_string()),
         };
         if !feedback {
             return ActionResult::Nothing("no feedback to send".into());
         }
-        match replies::feedback_changed(&self.handoff) {
+        match replies::feedback_changed(&self.feedback_page) {
             Ok(false) => return ActionResult::Done("Already sent".into()),
             Ok(true) => {}
             Err(error) => return ActionResult::Failed(error.to_string()),
@@ -1183,17 +1186,17 @@ impl Feedback {
     /// nothing new, answers at once. Otherwise `Pending`: the answer comes
     /// through [`Feedback::tick`], and the status bar says `sending…`.
     fn send(&mut self) -> ActionResult {
-        if let Ok(false) = replies::has_feedback(&self.handoff) {
+        if let Ok(false) = replies::has_feedback(&self.feedback_page) {
             return ActionResult::Nothing("no feedback to send".into());
         }
-        if let Ok(false) = replies::feedback_changed(&self.handoff) {
+        if let Ok(false) = replies::feedback_changed(&self.feedback_page) {
             self.delivery_failed = false;
             return ActionResult::Done("Already sent".into());
         }
         // A read error is not answered here: the worker meets it again and
         // reports it as a send that reached no agent.
         let paths = self.paths.clone();
-        let handoff = self.handoff.clone();
+        let page = self.feedback_page.clone();
         let title = self.title.clone();
         let command = self.settings.reply.command.clone();
         let sender = self.pushes.sender.clone();
@@ -1201,7 +1204,7 @@ impl Feedback {
         self.pushes.submitting = true;
         std::thread::spawn(move || {
             let checked =
-                replies::deliver_changed_logged(&paths, &handoff, &title, &command, SEND_WAIT);
+                replies::deliver_changed_logged(&paths, &page, &title, &command, SEND_WAIT);
             let _ = sender.send(WorkerAnswer::Send(checked));
         });
         ActionResult::Pending(String::new())
@@ -1563,7 +1566,7 @@ impl Feedback {
             return ActionResult::Failed(format!("not saved: {error}"));
         }
         match replies::export_feedback(
-            &self.handoff,
+            &self.feedback_page,
             &self.title,
             &self.settings.feedback.export_hook,
         ) {
@@ -1583,7 +1586,7 @@ impl Feedback {
         {
             return ActionResult::Failed(format!("not saved: {error}"));
         }
-        let text = match replies::copy_feedback_text(&self.handoff, &self.title) {
+        let text = match replies::copy_feedback_text(&self.feedback_page, &self.title) {
             Ok(text) => text,
             Err(error) => return ActionResult::Failed(error.to_string()),
         };
@@ -1702,7 +1705,7 @@ impl Feedback {
             self.pending = if self.file_backed {
                 Pending::default()
             } else {
-                replies::read_annotations_file(&self.handoff.path)
+                replies::read_annotations_file(&self.feedback_page.path)
                     .map(|saved| Pending::from_saved(&saved))
                     .unwrap_or_default()
             };
@@ -1862,7 +1865,7 @@ impl Feedback {
 
     /// The saved replies and comments as `limpid-core` has them on disk.
     pub fn saved(&self) -> Result<AgentReplies, String> {
-        replies::saved_replies(&self.handoff).map_err(|error| error.to_string())
+        replies::saved_replies(&self.feedback_page).map_err(|error| error.to_string())
     }
 
     /// The key of a comment on the block at `range`; exposed for tests and
@@ -1907,10 +1910,10 @@ impl PageActions for FeedbackHandle {
         let feedback = self.0.borrow();
         Some(
             feedback
-                .handoff
+                .feedback_page
                 .source
                 .clone()
-                .unwrap_or_else(|| feedback.handoff.path.clone()),
+                .unwrap_or_else(|| feedback.feedback_page.path.clone()),
         )
     }
 

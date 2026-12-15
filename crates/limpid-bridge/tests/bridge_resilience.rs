@@ -15,7 +15,7 @@ use limpid_bridge::{
     bridge_save::{page_id_of, read_feedback, read_revision},
     bridge_submit::LISTENER_WAIT,
 };
-use limpid_core::{
+use limpid_shared::{
     replies::AgentReplies,
     transport::{FeedbackSignal, Scheme},
 };
@@ -108,15 +108,14 @@ impl Drop for Listener {
 /// The sender's agent page `name` in `dir`, for `session`.
 fn agent_page(dir: &Path, name: &str, session: &str, listener: Option<&Path>) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
-    let html = dir.join(format!("{name}.html"));
-    fs::write(&html, "<html><body>page</body></html>").unwrap();
+    let agent_file = dir.join(format!("{name}.md"));
     fs::write(
-        html.with_extension("md"),
+        &agent_file,
         format!("# {name}\n\n## Questions\n\n1. Which?\n   - A\n   - B\n"),
     )
     .unwrap();
     fs::write(
-        html.with_extension("meta.json"),
+        agent_file.with_extension("meta.json"),
         json!({
             "agent": "claude", "session_id": session, "turn_spec": "0", "title": name,
             "feedback_sock": listener,
@@ -124,7 +123,7 @@ fn agent_page(dir: &Path, name: &str, session: &str, listener: Option<&Path>) ->
         .to_string(),
     )
     .unwrap();
-    html
+    agent_file
 }
 
 struct Login {
@@ -163,8 +162,8 @@ fn login(root: &Path, route: &str, cache: &Path) -> Login {
 }
 
 impl Login {
-    fn open(&self, html: &Path) -> (OpenPage, JoinHandle<()>) {
-        let page = page_from_agent_files(html, &self.route).unwrap();
+    fn open(&self, agent_file: &Path) -> (OpenPage, JoinHandle<()>) {
+        let page = page_from_agent_files(agent_file, &self.route).unwrap();
         let sent = page.clone();
         let env = RouteEnv {
             socket: self.root.join("b.sock"),
@@ -234,7 +233,7 @@ fn should_keep_each_page_with_its_own_session_when_several_pages_are_open_on_one
         .iter()
         .map(|name| Listener::bind(&root.join(format!("{name}.sock"))))
         .collect();
-    let htmls: Vec<PathBuf> = names
+    let agent_files: Vec<PathBuf> = names
         .iter()
         .zip(&listeners)
         .map(|(name, listener)| {
@@ -247,8 +246,10 @@ fn should_keep_each_page_with_its_own_session_when_several_pages_are_open_on_one
         })
         .collect();
     let login = login(&root, "r1", &cache);
-    let opened: Vec<(OpenPage, JoinHandle<()>)> =
-        htmls.iter().map(|html| login.open(html)).collect();
+    let opened: Vec<(OpenPage, JoinHandle<()>)> = agent_files
+        .iter()
+        .map(|agent_file| login.open(agent_file))
+        .collect();
     assert_eq!(login.hub.open_instances().len(), 3);
     assert_eq!(login.viewer.opened.load(Ordering::SeqCst), 3);
 
@@ -270,14 +271,14 @@ fn should_keep_each_page_with_its_own_session_when_several_pages_are_open_on_one
     for (index, listener) in listeners.iter().enumerate() {
         let frames = listener.frames();
         assert_eq!(frames.len(), 1, "{} got {frames:?}", names[index]);
-        assert_eq!(frames[0].page, htmls[index]);
+        assert_eq!(frames[0].page, agent_files[index]);
     }
     assert!(listeners[0].frames()[0].message.contains("first answer"));
     assert!(listeners[1].frames()[0].message.contains("second answer"));
     assert!(listeners[2].frames()[0].message.contains("third answer"));
-    for (index, html) in htmls.iter().enumerate() {
+    for (index, agent_file) in agent_files.iter().enumerate() {
         let expected = [&first_text, &second_text, &third_text][index];
-        assert_eq!(&read_feedback(html).unwrap(), expected);
+        assert_eq!(&read_feedback(agent_file).unwrap(), expected);
     }
     login.exit();
     let _ = fs::remove_dir_all(root);
@@ -286,9 +287,9 @@ fn should_keep_each_page_with_its_own_session_when_several_pages_are_open_on_one
 #[test]
 fn should_push_feedback_saved_while_the_viewer_was_down_when_the_viewer_comes_back() {
     let root = scratch("viewer");
-    let html = agent_page(&root.join("sender"), "p", "sess", None);
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", None);
     let login = login(&root, "r1", &root.join("cache"));
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     // The viewer window is gone: nothing in the launcher depends on it. The
     // feedback it had saved is on disk, and a restarted viewer asks again.
     let imported = login.imported(&page);
@@ -303,7 +304,7 @@ fn should_push_feedback_saved_while_the_viewer_was_down_when_the_viewer_comes_ba
         PUSH_WAIT,
     );
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
-    assert_eq!(read_feedback(&html).unwrap(), replies(&[("q1", "A")]));
+    assert_eq!(read_feedback(&agent_file).unwrap(), replies(&[("q1", "A")]));
     assert_eq!(
         login.viewer.opened.load(Ordering::SeqCst),
         1,
@@ -318,9 +319,9 @@ fn should_keep_the_feedback_recoverable_when_the_launcher_exits_before_the_push(
     let root = scratch("restart");
     let cache = root.join("cache");
     let listener = Listener::bind(&root.join("a.sock"));
-    let html = agent_page(&root.join("sender"), "p", "sess", Some(&listener.path));
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", Some(&listener.path));
     let first = login(&root, "r1", &cache);
-    let (page, _relay) = first.open(&html);
+    let (page, _relay) = first.open(&agent_file);
     assert_eq!(
         first.save(&page, &replies(&[("q1", "A")]), false).state,
         PushState::RemoteSaved
@@ -348,7 +349,7 @@ fn should_keep_the_feedback_recoverable_when_the_launcher_exits_before_the_push(
     );
     assert!(listener.frames().is_empty(), "nothing reached the agent");
     assert_eq!(
-        read_feedback(&html).unwrap(),
+        read_feedback(&agent_file).unwrap(),
         replies(&[("q1", "A")]),
         "the sender holds the last acknowledged copy"
     );
@@ -363,13 +364,13 @@ fn should_keep_the_feedback_recoverable_when_the_launcher_exits_before_the_push(
         unsent
             .remote_path
             .as_deref()
-            .is_some_and(|path| path.ends_with("p.html"))
+            .is_some_and(|path| path.ends_with("p.md"))
     );
 
     // A new launcher opens the same page: a separate import, no migration.
     // The old copy stays listed until the user has dealt with it.
     let second = login(&root, "r2", &cache);
-    let (again, _relay) = second.open(&html);
+    let (again, _relay) = second.open(&agent_file);
     assert_ne!(second.imported(&again).markdown, unsent.markdown);
     assert_eq!(
         second.imported(&again).markdown.parent(),
@@ -385,7 +386,7 @@ fn should_keep_the_feedback_recoverable_when_the_launcher_exits_before_the_push(
             .submitted()
     );
     assert_eq!(listener.frames().len(), 1);
-    assert_eq!(read_revision(&html).unwrap().revision, 2);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 2);
     second.exit();
     let _ = fs::remove_dir_all(root);
 }
@@ -394,9 +395,9 @@ fn should_keep_the_feedback_recoverable_when_the_launcher_exits_before_the_push(
 fn should_stop_listing_the_page_when_the_remote_has_the_current_feedback() {
     let root = scratch("clear");
     let cache = root.join("cache");
-    let html = agent_page(&root.join("sender"), "p", "sess", None);
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", None);
     let login = login(&root, "r1", &cache);
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     replies(&[("q1", "A")])
         .save(&login.imported(&page).sidecar)
         .unwrap();
@@ -419,8 +420,8 @@ fn should_answer_within_the_bound_and_keep_the_copy_when_the_sender_never_answer
     let login = login(&root, "r1", &cache);
     // A relay that opens a page and then goes quiet: connected, never replying.
     let relay = Relay::connect(&login.root.join("b.sock"), "r1").unwrap();
-    let html = agent_page(&root.join("sender"), "p", "sess", None);
-    let mut page = page_from_agent_files(&html, "r1").unwrap();
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", None);
+    let mut page = page_from_agent_files(&agent_file, "r1").unwrap();
     page.delivery = Delivery::Remote;
     relay.open(page.clone()).unwrap();
     wait_until(|| login.importer.imported(&page.instance).is_some());
@@ -462,11 +463,11 @@ fn should_nest_the_timeouts_so_each_layer_answers_before_the_one_above_gives_up(
 fn should_release_everything_when_many_pages_open_and_the_login_ends() {
     let root = scratch("cleanup");
     let cache = root.join("cache");
-    let html = agent_page(&root.join("sender"), "p", "sess", None);
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", None);
     // Warm up once so lazily opened descriptors do not count as leaks.
     {
         let warm = login(&root, "warm", &cache);
-        let (_page, relay) = warm.open(&html);
+        let (_page, relay) = warm.open(&agent_file);
         warm.exit();
         relay.join().unwrap();
     }
@@ -474,7 +475,7 @@ fn should_release_everything_when_many_pages_open_and_the_login_ends() {
     let before = open_descriptors();
     for round in 0..8 {
         let login = login(&root, &format!("c{round}"), &cache);
-        let pages: Vec<_> = (0..4).map(|_| login.open(&html)).collect();
+        let pages: Vec<_> = (0..4).map(|_| login.open(&agent_file)).collect();
         assert_eq!(login.hub.open_instances().len(), 4);
         let socket = login.root.join("b.sock");
         let save = login.save_socket();
@@ -507,17 +508,17 @@ fn should_release_everything_when_many_pages_open_and_the_login_ends() {
 #[test]
 fn should_not_change_the_page_identity_when_the_same_page_is_opened_by_two_launchers() {
     let root = scratch("identity");
-    let html = agent_page(&root.join("sender"), "p", "sess", None);
+    let agent_file = agent_page(&root.join("sender"), "p", "sess", None);
     let (a, b) = (
         login(&root, "ra", &root.join("cache-a")),
         login(&root, "rb", &root.join("cache-b")),
     );
-    let (page_a, _ra) = a.open(&html);
-    let (page_b, _rb) = b.open(&html);
+    let (page_a, _ra) = a.open(&agent_file);
+    let (page_b, _rb) = b.open(&agent_file);
     assert_eq!(page_a.page_id, page_b.page_id);
     assert_eq!(
         page_a.page_id,
-        page_id_of(&fs::read(html.with_extension("md")).unwrap())
+        page_id_of(&fs::read(agent_file.with_extension("md")).unwrap())
     );
     assert_ne!(page_a.instance, page_b.instance);
     a.exit();

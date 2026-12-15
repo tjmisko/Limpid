@@ -1018,15 +1018,9 @@ mod sending {
                 .is_some_and(|message| message.starts_with("Not sent, kept on disk")),
             "{messages:?}"
         );
-        let saved = limpid_core::replies::saved_replies(&Handoff {
-            path: agent.page.clone(),
-            theme: Scheme::Dark,
-            source: None,
-            source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
-        })
+        let saved = limpid_core::replies::saved_replies(
+            &limpid_core::replies::FeedbackPage::with_sidecar(agent.page.clone()),
+        )
         .unwrap();
         assert!(saved.has_feedback(), "recover and a reopen still find it");
     }

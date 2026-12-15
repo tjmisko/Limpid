@@ -152,7 +152,7 @@ fn should_import_annotations_into_the_sidecar_when_the_page_has_feedback() {
     assert_eq!(saved.replies["q1"], "SQLite, 日本語 ✓");
     assert_eq!(saved.comments["0-9"].text, "tighten");
     assert_eq!(saved.comments["0-9"].end_line, 2);
-    assert_eq!(imported.sidecar, sidecar_path(&imported.page));
+    assert_eq!(imported.sidecar, sidecar_path(&imported.markdown));
     assert_eq!(imported.sidecar, sidecar_path(&imported.markdown));
 }
 
@@ -231,10 +231,9 @@ fn should_match_an_ordinary_local_agent_page_when_comparing_files_and_handoff() 
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let local_html = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-    let local_md = local_html.with_extension("md");
+    let local_md = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
     let local_meta: serde_json::Value =
-        serde_json::from_slice(&fs::read(local_html.with_extension("meta.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(local_md.with_extension("meta.json")).unwrap()).unwrap();
 
     let markdown = fs::read_to_string(&local_md).unwrap();
     relay(&w).open(page("i1", &markdown, json!(null))).unwrap();
@@ -491,12 +490,15 @@ fn should_refuse_delivery_when_the_page_is_a_remote_preview() {
     let marker = w.root.join("delivered");
     let command = format!("touch {}", marker.display());
     let handoff = handoff_for(&imported, theme);
-    let error = limpid_core::replies::deliver_or_wake_with(&handoff, "msg", &command).unwrap_err();
+    let error =
+        limpid_core::replies::deliver_or_wake_with(&handoff.clone().into(), "msg", &command)
+            .unwrap_err();
     assert!(
         error.to_string().contains("submission is unavailable"),
         "{error}"
     );
-    let error = limpid_core::replies::deliver_with_command(&handoff, "msg", &command).unwrap_err();
+    let error =
+        limpid_core::replies::deliver_with_command(&handoff.into(), "msg", &command).unwrap_err();
     assert!(
         error.to_string().contains("submission is unavailable"),
         "{error}"
@@ -522,7 +524,6 @@ fn fake_launcher(dir: &Path, exit: i32, stderr: &str) -> (PathBuf, PathBuf) {
 fn imported_fixture(dir: &Path) -> Imported {
     Imported {
         markdown: dir.join("remote-x.md"),
-        page: dir.join("remote-x.html"),
         meta: dir.join("remote-x.meta.json"),
         sidecar: dir.join("remote-x.replies.json"),
     }
@@ -540,7 +541,10 @@ fn should_launch_the_native_viewer_with_the_agent_page_when_using_the_launcher_o
         .open(&imported, Scheme::Light)
         .unwrap();
     let args = fs::read_to_string(log).unwrap();
-    assert_eq!(args.trim(), format!("--light {}", imported.page.display()));
+    assert_eq!(
+        args.trim(),
+        format!("--light {}", imported.markdown.display())
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 

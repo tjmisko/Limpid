@@ -59,15 +59,15 @@ fn open_page(markdown: &str, annotations: serde_json::Value) -> OpenPage {
 
 /// What `limpid-core claude` writes locally for the same page.
 fn local_agent_page(dir: &std::path::Path, markdown: &str, replies: &AgentReplies) -> PathBuf {
-    let page = dir.join("claude-local.html");
-    fs::write(page.with_extension("md"), markdown).unwrap();
+    let page = dir.join("claude-local.md");
+    fs::write(&page, markdown).unwrap();
     replies.save(&sidecar_path(&page)).unwrap();
     fs::write(
         page.with_extension("meta.json"),
         r#"{"agent":"claude","session_id":"sess-a","turn_spec":"0","source":null,"title":"Pick a store","feedback_sock":null}"#,
     )
     .unwrap();
-    page.with_extension("md")
+    page
 }
 
 struct Opened {

@@ -21,7 +21,7 @@ const PAD_X: f32 = 18.0;
 const PAD_Y: f32 = 4.0;
 const TITLE_GAP: f32 = 6.0;
 
-/// The accent of a callout kind. A plain quote uses the teal of `page.css`.
+/// The accent of a callout kind. A plain quote is teal.
 pub fn accent(theme: &Theme, kind: Option<CalloutKind>) -> Color {
     let Some(kind) = kind else {
         return theme.teal;

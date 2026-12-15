@@ -11,12 +11,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+        # The launcher stays free of the parser, the grammars and the math engine.
+      - run: scripts/check-launcher-deps
       - run: cargo build --workspace
         # No display on the runners: window tests skip themselves.
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
         # The one-line installer, against fake releases: no network.
       - run: scripts/test-get.sh
+
+  view-libraries:
+    name: view libraries
+    # The same machine as the Linux build in release.yml.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p limpid-view
+      - run: scripts/check-view-libraries
 
   macos:
     runs-on: macos-latest

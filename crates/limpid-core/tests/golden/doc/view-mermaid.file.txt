@@ -1,0 +1,11 @@
+title: Some("Diagrams")
+toc:
+  h1 "Diagrams" id="diagrams"
+fields:
+blocks:
+  [0] heading level=1 id="diagrams" anchor="diagrams" @ 0..11 "# Diagrams\n"
+    text "Diagrams"
+  [1] mermaid source="graph TD\n  A[Seeded] --> B[Diagram]\n" hash=d75b31c199b9c6d138fc17e09ace82828b0e09763772c8f936ccf5172ef5f8b0 @ 12..62 "```mermaid\ngraph TD\n  A[Seeded] --> B[Diagram]\n```"
+  [2] mermaid source="graph LR\n  Z[Never cached] --> Y[Stays source]\n" hash=00e0faac3e62211bd878555965b707bdbd3563be7f86db1bddaa9a4aa0d0da8b @ 64..125 "```mermaid\ngraph LR\n  Z[" ... " --> Y[Stays source]\n```"
+  [3] paragraph @ 127..147 "After the diagrams.\n"
+    text "After the diagrams."

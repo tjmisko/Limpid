@@ -22,7 +22,7 @@ use crate::{
     bridge::{BridgeError, ErrorCode, Hub},
     bridge_import::{Importer, SyncState, replies_digest},
 };
-use limpid_core::replies::AgentReplies;
+use limpid_shared::replies::AgentReplies;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,

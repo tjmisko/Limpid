@@ -15,7 +15,7 @@ use limpid_bridge::{
     bridge_save::{apply_save, read_feedback, read_revision},
 };
 use limpid_core::{
-    replies::{AgentReplies, Comment, sidecar_path, write_annotations},
+    replies::{AgentReplies, Comment, sidecar_path},
     transport::Scheme,
 };
 use serde_json::json;
@@ -49,24 +49,21 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// The sender's agent page: Markdown, meta and HTML, optionally with feedback
-/// already embedded.
-fn agent_page(dir: &Path, embedded: Option<&AgentReplies>) -> PathBuf {
+/// The sender's agent page: Markdown and meta, optionally with feedback
+/// already saved beside it.
+fn agent_page(dir: &Path, saved: Option<&AgentReplies>) -> PathBuf {
     fs::create_dir_all(dir).unwrap();
-    let html = dir.join("claude-1.html");
-    let base = "<html><body>page</body></html>";
-    let body = match embedded {
-        Some(replies) => write_annotations(base, replies),
-        None => base.to_string(),
-    };
-    fs::write(&html, body).unwrap();
-    fs::write(html.with_extension("md"), MARKDOWN).unwrap();
+    let agent_file = dir.join("claude-1.md");
+    fs::write(&agent_file, MARKDOWN).unwrap();
+    if let Some(replies) = saved {
+        replies.save(&sidecar_path(&agent_file)).unwrap();
+    }
     fs::write(
-        html.with_extension("meta.json"),
+        agent_file.with_extension("meta.json"),
         r#"{"agent":"claude","session_id":"sess-a","turn_spec":"0","title":"Pick"}"#,
     )
     .unwrap();
-    html
+    agent_file
 }
 
 fn comment(text: &str) -> Comment {
@@ -118,9 +115,9 @@ impl Login {
         }
     }
 
-    /// Run the real relay for `html` and wait until the page is open here.
-    fn open(&self, html: &Path) -> (OpenPage, JoinHandle<()>) {
-        let page = page_from_agent_files(html, &self.route).unwrap();
+    /// Run the real relay for `agent_file` and wait until the page is open here.
+    fn open(&self, agent_file: &Path) -> (OpenPage, JoinHandle<()>) {
+        let page = page_from_agent_files(agent_file, &self.route).unwrap();
         let sent = page.clone();
         let env = self.route_env();
         let handle = thread::spawn(move || {
@@ -181,11 +178,11 @@ fn replies(pairs: &[(&str, &str)]) -> AgentReplies {
 }
 
 /// What `limpid-core feedback --json` reads on the sender.
-fn cli_feedback(html: &Path) -> AgentReplies {
-    let cache = html.parent().unwrap().join("cache-home");
+fn cli_feedback(agent_file: &Path) -> AgentReplies {
+    let cache = agent_file.parent().unwrap().join("cache-home");
     let output = Command::new(env!("CARGO_BIN_EXE_limpid-core"))
         .args(["feedback", "--json"])
-        .arg(html)
+        .arg(agent_file)
         .env(limpid_platform::dirs::CACHE_HOME, &cache)
         .env(limpid_platform::dirs::CONFIG_HOME, &cache)
         .output()
@@ -201,30 +198,33 @@ fn cli_feedback(html: &Path) -> AgentReplies {
 #[test]
 fn should_read_the_saved_reply_with_limpid_core_feedback_when_a_reply_is_pushed() {
     let root = scratch("reply");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_push(&page, &replies(&[("q1", "Postgres, naïve 日本語")]));
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
     assert_eq!(reply.revision, Some(1));
-    assert_eq!(cli_feedback(&html).replies["q1"], "Postgres, naïve 日本語");
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(
+        cli_feedback(&agent_file).replies["q1"],
+        "Postgres, naïve 日本語"
+    );
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_replace_a_comment_when_it_is_edited_and_pushed_again() {
     let root = scratch("edit");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let mut set = AgentReplies::default();
     set.comments.insert("0-7".into(), comment("first thought"));
     assert_eq!(login.save_and_push(&page, &set).revision, Some(1));
     set.comments.insert("0-7".into(), comment("second thought"));
     let reply = login.save_and_push(&page, &set);
     assert_eq!(reply.revision, Some(2), "{reply:?}");
-    let remote = cli_feedback(&html);
+    let remote = cli_feedback(&agent_file);
     assert_eq!(remote.comments.len(), 1);
     assert_eq!(remote.comments["0-7"].text, "second thought");
     let _ = fs::remove_dir_all(root);
@@ -233,31 +233,34 @@ fn should_replace_a_comment_when_it_is_edited_and_pushed_again() {
 #[test]
 fn should_remove_remote_feedback_when_it_is_deleted_locally() {
     let root = scratch("delete");
-    // Embedded in the page, as `limpid-core claude` leaves earlier feedback.
     let mut embedded = replies(&[("q1", "SQLite")]);
     embedded.comments.insert("0-7".into(), comment("drop me"));
     embedded.comments.insert("9-20".into(), comment("keep me"));
-    let html = agent_page(&root.join("sender"), Some(&embedded));
+    let agent_file = agent_page(&root.join("sender"), Some(&embedded));
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     assert_eq!(login.local(&page), embedded, "the opened copy has it");
     let mut after = embedded.clone();
     after.comments.remove("0-7");
     after.replies.clear();
     let reply = login.save_and_push(&page, &after);
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
-    let remote = cli_feedback(&html);
+    let remote = cli_feedback(&agent_file);
     assert_eq!(remote, after, "the deleted comment and reply are gone");
-    assert!(!fs::read_to_string(&html).unwrap().contains("drop me"));
+    assert!(
+        !fs::read_to_string(sidecar_path(&agent_file))
+            .unwrap()
+            .contains("drop me")
+    );
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_not_resend_or_advance_the_revision_when_the_same_feedback_is_saved_again() {
     let root = scratch("repeat");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let set = replies(&[("q1", "SQLite")]);
     assert_eq!(login.save_and_push(&page, &set).revision, Some(1));
     for _ in 0..3 {
@@ -265,7 +268,7 @@ fn should_not_resend_or_advance_the_revision_when_the_same_feedback_is_saved_aga
         assert_eq!(again.state, PushState::RemoteSaved);
         assert_eq!(again.revision, Some(1));
     }
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     assert_eq!(login.sync(&page).synced_digest, Some(replies_digest(&set)));
     let _ = fs::remove_dir_all(root);
 }
@@ -273,11 +276,11 @@ fn should_not_resend_or_advance_the_revision_when_the_same_feedback_is_saved_aga
 #[test]
 fn should_refuse_the_stale_save_and_keep_the_local_copy_when_another_login_saved_first() {
     let root = scratch("stale");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let first = login(&root, "r1");
     let second = login(&root, "r2");
-    let (page_one, _a) = first.open(&html);
-    let (page_two, _b) = second.open(&html);
+    let (page_one, _a) = first.open(&agent_file);
+    let (page_two, _b) = second.open(&agent_file);
     let theirs = replies(&[("q1", "from the second login")]);
     assert_eq!(second.save_and_push(&page_two, &theirs).revision, Some(1));
     let mine = replies(&[("q1", "from the first login")]);
@@ -286,17 +289,17 @@ fn should_refuse_the_stale_save_and_keep_the_local_copy_when_another_login_saved
     assert!(reply.error.unwrap().contains("stale"), "names the cause");
     assert_eq!(first.local(&page_one), mine, "the local copy is kept");
     assert_eq!(first.sync(&page_one).synced_digest, None);
-    assert_eq!(cli_feedback(&html), theirs, "the remote is untouched");
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(cli_feedback(&agent_file), theirs, "the remote is untouched");
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_keep_exactly_one_winner_when_two_logins_save_at_the_same_moment() {
     let root = scratch("race");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let logins = [login(&root, "r1"), login(&root, "r2")];
-    let opened: Vec<_> = logins.iter().map(|l| l.open(&html)).collect();
+    let opened: Vec<_> = logins.iter().map(|l| l.open(&agent_file)).collect();
     let barrier = Arc::new(Barrier::new(2));
     let results = Arc::new(Mutex::new(Vec::new()));
     thread::scope(|scope| {
@@ -318,19 +321,19 @@ fn should_keep_exactly_one_winner_when_two_logins_save_at_the_same_moment() {
         .filter(|(_, reply)| reply.state == PushState::RemoteSaved)
         .collect();
     assert_eq!(winners.len(), 1, "{results:?}");
-    let remote = cli_feedback(&html);
+    let remote = cli_feedback(&agent_file);
     assert_eq!(remote.replies["q1"], format!("login {}", winners[0].0));
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_keep_the_local_copy_when_the_connection_is_gone_before_the_remote_saved() {
     let root = scratch("before");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
     let relay = Relay::connect(&login.route_env().socket, &login.route).unwrap();
-    let page = page_from_agent_files(&html, &login.route).unwrap();
+    let page = page_from_agent_files(&agent_file, &login.route).unwrap();
     relay.open(page.clone()).unwrap();
     relay.disconnect();
     wait_until(|| login.hub.open_instances().is_empty());
@@ -341,20 +344,20 @@ fn should_keep_the_local_copy_when_the_connection_is_gone_before_the_remote_save
     assert_eq!(login.local(&page), set);
     assert_eq!(login.sync(&page).synced_digest, None);
     assert!(
-        !html.with_extension("revision").exists(),
+        !agent_file.with_extension("revision").exists(),
         "remote untouched"
     );
-    assert_eq!(cli_feedback(&html), AgentReplies::default());
+    assert_eq!(cli_feedback(&agent_file), AgentReplies::default());
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_report_it_may_have_saved_and_stay_safe_to_retry_when_the_ack_is_lost() {
     let root = scratch("after");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
     let relay = Relay::connect(&login.route_env().socket, &login.route).unwrap();
-    let page = page_from_agent_files(&html, &login.route).unwrap();
+    let page = page_from_agent_files(&agent_file, &login.route).unwrap();
     relay.open(page.clone()).unwrap();
     let set = replies(&[("q1", "SQLite")]);
     login.save_locally(&page, &set);
@@ -371,34 +374,48 @@ fn should_report_it_may_have_saved_and_stay_safe_to_retry_when_the_ack_is_lost()
             panic!("expected a save, got {:?}", asked.body)
         };
         // Persisted on the sender; the acknowledgment never leaves.
-        apply_save(&html, &page.page_id, &page.instance, *revision, annotations).unwrap();
+        apply_save(
+            &agent_file,
+            &page.page_id,
+            &page.instance,
+            *revision,
+            annotations,
+        )
+        .unwrap();
         relay.disconnect();
         handle.join().unwrap()
     });
     assert_eq!(pusher.state, PushState::LocalOnly, "{pusher:?}");
     assert_eq!(login.local(&page), set, "the local copy is kept");
-    assert_eq!(cli_feedback(&html), set, "the remote did save");
+    assert_eq!(cli_feedback(&agent_file), set, "the remote did save");
     // A retry of the same revision by the same writer changes nothing.
     assert_eq!(
-        apply_save(&html, &page.page_id, &page.instance, 1, &json!(set)).unwrap(),
+        apply_save(&agent_file, &page.page_id, &page.instance, 1, &json!(set)).unwrap(),
         1
     );
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     // And the writer may revise its own unconfirmed save at that revision.
     let revised = replies(&[("q1", "Postgres")]);
-    apply_save(&html, &page.page_id, &page.instance, 1, &json!(revised)).unwrap();
-    assert_eq!(cli_feedback(&html), revised);
-    assert_eq!(read_revision(&html).unwrap().revision, 1);
+    apply_save(
+        &agent_file,
+        &page.page_id,
+        &page.instance,
+        1,
+        &json!(revised),
+    )
+    .unwrap();
+    assert_eq!(cli_feedback(&agent_file), revised);
+    assert_eq!(read_revision(&agent_file).unwrap().revision, 1);
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_refuse_another_writer_at_the_stored_revision_when_saving() {
     let root = scratch("writer");
-    let html = agent_page(&root.join("sender"), None);
-    let page = page_from_agent_files(&html, "r").unwrap();
+    let agent_file = agent_page(&root.join("sender"), None);
+    let page = page_from_agent_files(&agent_file, "r").unwrap();
     apply_save(
-        &html,
+        &agent_file,
         &page.page_id,
         "i-a",
         1,
@@ -407,7 +424,7 @@ fn should_refuse_another_writer_at_the_stored_revision_when_saving() {
     .unwrap();
     for revision in [0, 1, 3] {
         let error = apply_save(
-            &html,
+            &agent_file,
             &page.page_id,
             "i-b",
             revision,
@@ -416,53 +433,53 @@ fn should_refuse_another_writer_at_the_stored_revision_when_saving() {
         .unwrap_err();
         assert_eq!(error.0, ErrorCode::Rejected, "revision {revision}");
     }
-    assert_eq!(read_feedback(&html).unwrap().replies["q1"], "a");
+    assert_eq!(read_feedback(&agent_file).unwrap().replies["q1"], "a");
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_refuse_a_malformed_save_without_touching_the_page_when_annotations_are_bad() {
     let root = scratch("malformed");
-    let html = agent_page(&root.join("sender"), None);
-    let page = page_from_agent_files(&html, "r").unwrap();
-    let before = fs::read(&html).unwrap();
+    let agent_file = agent_page(&root.join("sender"), None);
+    let page = page_from_agent_files(&agent_file, "r").unwrap();
+    let before = fs::read(&agent_file).unwrap();
     for bad in [
         json!({"replies": {"not-a-question": "x"}}),
         json!({"replies": 7}),
         json!({"comments": {"0-1": {"text": "t", "quote": "", "start_line": 5, "end_line": 2}}}),
     ] {
-        let error = apply_save(&html, &page.page_id, "i", 1, &bad).unwrap_err();
+        let error = apply_save(&agent_file, &page.page_id, "i", 1, &bad).unwrap_err();
         assert_eq!(error.0, ErrorCode::Malformed, "{bad}");
     }
-    assert_eq!(fs::read(&html).unwrap(), before);
-    assert!(!html.with_extension("revision").exists());
-    assert!(!sidecar_path(&html).exists());
+    assert_eq!(fs::read(&agent_file).unwrap(), before);
+    assert!(!agent_file.with_extension("revision").exists());
+    assert!(!sidecar_path(&agent_file).exists());
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_refuse_the_save_when_the_remote_page_changed_since_it_was_opened() {
     let root = scratch("changed");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
-    fs::write(html.with_extension("md"), "# A different response\n").unwrap();
+    let (page, _relay) = login.open(&agent_file);
+    fs::write(agent_file.with_extension("md"), "# A different response\n").unwrap();
     let reply = login.save_and_push(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(reply.state, PushState::LocalOnly, "{reply:?}");
     assert!(reply.error.unwrap().contains("changed"));
-    assert!(!html.with_extension("revision").exists());
+    assert!(!agent_file.with_extension("revision").exists());
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn should_never_contact_the_agent_listener_when_feedback_is_saved() {
     let root = scratch("idle");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let listener_path = root.join("agent.sock");
     let listener = UnixListener::bind(&listener_path).unwrap();
     listener.set_nonblocking(true).unwrap();
     fs::write(
-        html.with_extension("meta.json"),
+        agent_file.with_extension("meta.json"),
         json!({
             "agent": "claude", "session_id": "sess-a", "turn_spec": "0", "title": "Pick",
             "feedback_sock": listener_path,
@@ -471,14 +488,14 @@ fn should_never_contact_the_agent_listener_when_feedback_is_saved() {
     )
     .unwrap();
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let reply = login.save_and_push(&page, &replies(&[("q1", "SQLite")]));
     assert_eq!(reply.state, PushState::RemoteSaved);
     assert!(
         matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
         "the agent was contacted"
     );
-    let meta = fs::read_to_string(html.with_extension("meta.json")).unwrap();
+    let meta = fs::read_to_string(agent_file.with_extension("meta.json")).unwrap();
     assert!(meta.contains("feedback_sock"), "meta untouched");
     let _ = fs::remove_dir_all(root);
 }
@@ -486,9 +503,9 @@ fn should_never_contact_the_agent_listener_when_feedback_is_saved() {
 #[test]
 fn should_answer_over_the_save_socket_when_the_viewer_asks() {
     let root = scratch("socket");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     login.save_locally(&page, &replies(&[("q1", "SQLite")]));
     let reply = request_push(
         login.service.path(),
@@ -496,7 +513,7 @@ fn should_answer_over_the_save_socket_when_the_viewer_asks() {
         Duration::from_secs(5),
     );
     assert_eq!(reply.state, PushState::RemoteSaved, "{reply:?}");
-    assert_eq!(cli_feedback(&html).replies["q1"], "SQLite");
+    assert_eq!(cli_feedback(&agent_file).replies["q1"], "SQLite");
     // The recorded origin names this socket for the viewer to find.
     let meta: serde_json::Value =
         serde_json::from_slice(&fs::read(login.imported(&page).meta).unwrap()).unwrap();
@@ -507,9 +524,9 @@ fn should_answer_over_the_save_socket_when_the_viewer_asks() {
 #[test]
 fn should_report_local_only_when_the_page_or_launcher_is_unknown() {
     let root = scratch("unknown");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let unknown = PushRequest {
         instance: "nope".into(),
         page_id: page.page_id.clone(),
@@ -538,9 +555,9 @@ fn should_report_local_only_when_the_page_or_launcher_is_unknown() {
 fn should_answer_a_malformed_request_with_local_only_when_the_line_is_not_json() {
     use std::io::{Read, Write};
     let root = scratch("garbage");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (_page, _relay) = login.open(&html);
+    let (_page, _relay) = login.open(&agent_file);
     let mut stream = std::os::unix::net::UnixStream::connect(login.service.path()).unwrap();
     stream.write_all(b"{not json\n").unwrap();
     let mut answer = String::new();
@@ -553,9 +570,9 @@ fn should_answer_a_malformed_request_with_local_only_when_the_line_is_not_json()
 #[test]
 fn should_refuse_a_submit_and_not_contact_the_agent_when_there_is_no_feedback() {
     let root = scratch("submit");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     let login = login(&root, "r1");
-    let (page, _relay) = login.open(&html);
+    let (page, _relay) = login.open(&agent_file);
     let error = login
         .hub
         .submit(&page.instance, &page.page_id, 0)
@@ -567,11 +584,11 @@ fn should_refuse_a_submit_and_not_contact_the_agent_when_there_is_no_feedback() 
 #[test]
 fn should_read_remote_sidecar_feedback_into_the_opened_page_when_one_exists() {
     let root = scratch("sidecar");
-    let html = agent_page(&root.join("sender"), None);
+    let agent_file = agent_page(&root.join("sender"), None);
     replies(&[("q1", "from the sidecar")])
-        .save(&sidecar_path(&html))
+        .save(&sidecar_path(&agent_file))
         .unwrap();
-    let page = page_from_agent_files(&html, "r").unwrap();
+    let page = page_from_agent_files(&agent_file, "r").unwrap();
     assert_eq!(page.annotations["replies"]["q1"], "from the sidecar");
     let _ = fs::remove_dir_all(root);
 }

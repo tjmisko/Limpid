@@ -166,7 +166,7 @@ async function openTurns(pi: ExtensionAPI, spec: string, ctx: ExtensionContext):
 		return;
 	}
 	const path = page.stdout.trim();
-	const inHerdr = await openInHerdr(path.replace(/\.html$/, ".md"));
+	const inHerdr = await openInHerdr(path);
 	const opened = inHerdr ? { code: 0, stdout: "", stderr: "" } : await command("limpid", ["--source-backed", path]);
 	if (opened.code !== 0) {
 		process.stderr.write(`limpid: ${opened.stderr.trim().split("\n")[0] || "could not open the page"}\n`);
@@ -188,14 +188,14 @@ export default function readExtension(pi: ExtensionAPI) {
 	pi.on("session_start", (_event, ctx) => bindFeedback(pi, ctx));
 	pi.on("session_shutdown", () => releaseFeedback());
 	pi.registerCommand("read", {
-		description: "Open a response, or a Rust-style range of turns, as a styled HTML page",
+		description: "Open a response, or a Rust-style range of turns, in the Limpid viewer",
 		handler: async (args, ctx) => {
 			try { await ctx.waitForIdle(); } catch { /* not streaming */ }
 			await openTurns(pi, args.trim() || "0", ctx);
 		},
 	});
 	pi.registerShortcut("ctrl+r", {
-		description: "Open the latest response as a styled HTML page",
+		description: "Open the latest response in the Limpid viewer",
 		handler: ctx => openTurns(pi, "0", ctx),
 	});
 }

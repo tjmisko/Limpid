@@ -647,10 +647,6 @@ fn capture_with_rg(root: &Path) -> Option<Vec<PathBuf>> {
         .arg("*.mdown")
         .arg("--iglob")
         .arg("*.mkdn")
-        .arg("--iglob")
-        .arg("*.html")
-        .arg("--iglob")
-        .arg("*.htm")
         .current_dir(root);
     let output = command.output().ok()?;
     if !output.status.success() && output.status.code() != Some(1) {
@@ -797,12 +793,11 @@ fn walk(dir: &Path, files: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
-/// Why an HTML file with no Markdown beside it cannot be opened.
-pub const PLAIN_HTML: &str = "Limpid reads Markdown and agent pages; open HTML files in a browser";
+/// Why an HTML file cannot be opened.
+pub const PLAIN_HTML: &str = "Limpid reads Markdown; open HTML files in a browser";
 
 /// What opening `path` in this window takes: the handoff `limpid <path>` would
-/// send. An HTML file that is not an agent page is an error: there is no
-/// Markdown to show.
+/// send. An HTML file is an error: there is no Markdown to show.
 pub fn handoff_for(path: &Path, scheme: Scheme) -> Result<Handoff, String> {
     let is_html = path
         .extension()
@@ -812,12 +807,11 @@ pub fn handoff_for(path: &Path, scheme: Scheme) -> Result<Handoff, String> {
         });
     let describe = |error: std::io::Error, path: &Path| format!("{}: {error}", path.display());
     if is_html {
-        // An agent page: its Markdown sidecar, with replies kept beside it.
-        let markdown = path.with_extension("md");
-        if !(markdown.is_file() && path.with_extension("meta.json").is_file()) {
-            return Err(format!("{}: {PLAIN_HTML}", path.display()));
-        }
-        return markdown
+        return Err(format!("{}: {PLAIN_HTML}", path.display()));
+    }
+    if page_meta::is_agent_page(path) {
+        // Replies and comments are kept beside it.
+        return path
             .canonicalize()
             .map(|markdown| Handoff {
                 path: markdown,
@@ -828,7 +822,7 @@ pub fn handoff_for(path: &Path, scheme: Scheme) -> Result<Handoff, String> {
                 args: Vec::new(),
                 cwd: None,
             })
-            .map_err(|error| describe(error, &markdown));
+            .map_err(|error| describe(error, path));
     }
     // A file is its own source: replies and comments are written into it.
     let opened = std::fs::read(path)
@@ -2377,6 +2371,7 @@ impl PickerPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use limpid_core::replies::FeedbackPage;
 
     #[test]
     fn should_match_a_query_as_a_subsequence() {
@@ -2954,13 +2949,12 @@ mod tests {
     }
 
     /// An agent page `stem` in the cache, with `feedback` saved beside it.
-    /// Returns its `.html` and the handoff the viewer opens it with.
-    fn cached_page(paths: &Paths, stem: &str, feedback: Option<&str>) -> (PathBuf, Handoff) {
+    /// Returns its path and the page its feedback is for.
+    fn cached_page(paths: &Paths, stem: &str, feedback: Option<&str>) -> (PathBuf, FeedbackPage) {
         let cache = paths.cache_dir().unwrap();
         std::fs::create_dir_all(&cache).unwrap();
         let markdown = cache.join(format!("{stem}.md"));
         std::fs::write(&markdown, "# Answer\n").unwrap();
-        std::fs::write(cache.join(format!("{stem}.html")), "<html></html>").unwrap();
         std::fs::write(
             cache.join(format!("{stem}.meta.json")),
             format!(r#"{{"agent":"claude","session_id":"s","title":"Title of {stem}"}}"#),
@@ -2973,19 +2967,11 @@ mod tests {
                 .save(&limpid_core::replies::sidecar_path(&markdown))
                 .unwrap();
         }
-        let request = Handoff {
-            path: markdown,
-            theme: Scheme::Dark,
-            source: None,
-            source_hash: None,
-            source_backed: false,
-            args: Vec::new(),
-            cwd: None,
-        };
-        (cache.join(format!("{stem}.html")), request)
+        let request = FeedbackPage::with_sidecar(markdown.clone());
+        (markdown, request)
     }
 
-    fn age_feedback(request: &Handoff, days: u64) {
+    fn age_feedback(request: &FeedbackPage, days: u64) {
         std::fs::File::options()
             .write(true)
             .open(limpid_core::replies::sidecar_path(&request.path))
@@ -2994,7 +2980,7 @@ mod tests {
             .unwrap();
     }
 
-    fn record_attempt(request: &Handoff, via: limpid_core::replies::DeliveryVia, ago: u64) {
+    fn record_attempt(request: &FeedbackPage, via: limpid_core::replies::DeliveryVia, ago: u64) {
         let at = std::time::SystemTime::now() - Duration::from_secs(ago);
         delivery_log::write_last_delivery(
             request,
@@ -3032,12 +3018,12 @@ mod tests {
         let dir = scratch("mark-unsent");
         let paths = isolated_paths(&dir);
         set_cutoff(&paths, 3);
-        let (html, _) = cached_page(&paths, "claude-a", Some("yes"));
+        let (page_path, _) = cached_page(&paths, "claude-a", Some("yes"));
 
-        let page = recents_picker(&paths, vec![html.clone()]);
+        let page = recents_picker(&paths, vec![page_path.clone()]);
 
         assert_eq!(
-            mark_of(&page, &html),
+            mark_of(&page, &page_path),
             Some(("unsent".into(), MarkTone::Accent))
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -3048,15 +3034,15 @@ mod tests {
         let dir = scratch("mark-failed");
         let paths = isolated_paths(&dir);
         set_cutoff(&paths, 3);
-        let (html, request) = cached_page(&paths, "claude-a", Some("yes"));
+        let (page_path, request) = cached_page(&paths, "claude-a", Some("yes"));
         record_attempt(&request, limpid_core::replies::DeliveryVia::None, 60);
         // A failed attempt shows even when the feedback predates the cutoff.
         age_feedback(&request, 30);
 
-        let page = recents_picker(&paths, vec![html.clone()]);
+        let page = recents_picker(&paths, vec![page_path.clone()]);
 
         assert_eq!(
-            mark_of(&page, &html),
+            mark_of(&page, &page_path),
             Some(("failed".into(), MarkTone::Error))
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -3067,14 +3053,14 @@ mod tests {
         let dir = scratch("mark-sent");
         let paths = isolated_paths(&dir);
         set_cutoff(&paths, 3);
-        let (html, request) = cached_page(&paths, "claude-a", Some("yes"));
+        let (page_path, request) = cached_page(&paths, "claude-a", Some("yes"));
         limpid_core::replies::record_delivered(&request).unwrap();
         record_attempt(&request, limpid_core::replies::DeliveryVia::Socket, 4 * 60);
 
-        let page = recents_picker(&paths, vec![html.clone()]);
+        let page = recents_picker(&paths, vec![page_path.clone()]);
 
         assert_eq!(
-            mark_of(&page, &html),
+            mark_of(&page, &page_path),
             Some(("sent 4m ago".into(), MarkTone::Muted))
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -3085,12 +3071,12 @@ mod tests {
         let dir = scratch("mark-historical");
         let paths = isolated_paths(&dir);
         set_cutoff(&paths, 3);
-        let (html, request) = cached_page(&paths, "claude-a", Some("old"));
+        let (page_path, request) = cached_page(&paths, "claude-a", Some("old"));
         age_feedback(&request, 30);
 
-        let page = recents_picker(&paths, vec![html.clone()]);
+        let page = recents_picker(&paths, vec![page_path.clone()]);
 
-        assert_eq!(mark_of(&page, &html), None);
+        assert_eq!(mark_of(&page, &page_path), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3099,13 +3085,13 @@ mod tests {
         let dir = scratch("mark-none");
         let paths = isolated_paths(&dir);
         set_cutoff(&paths, 3);
-        let (html, _) = cached_page(&paths, "claude-a", None);
+        let (page_path, _) = cached_page(&paths, "claude-a", None);
         let plain = dir.join("notes.md");
         std::fs::write(&plain, "# Notes\n").unwrap();
 
-        let page = recents_picker(&paths, vec![html.clone(), plain.clone()]);
+        let page = recents_picker(&paths, vec![page_path.clone(), plain.clone()]);
 
-        assert_eq!(mark_of(&page, &html), None);
+        assert_eq!(mark_of(&page, &page_path), None);
         assert_eq!(mark_of(&page, &plain), None, "a plain file has no info");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3317,34 +3303,30 @@ mod tests {
     }
 
     #[test]
-    fn should_open_the_markdown_beside_an_agent_page_when_the_page_is_html() {
+    fn should_keep_feedback_beside_the_page_when_it_is_an_agent_page() {
         let dir = scratch("agent");
-        std::fs::write(dir.join("claude-1.html"), "<p>x</p>").unwrap();
-        std::fs::write(dir.join("claude-1.md"), "x\n").unwrap();
-        std::fs::write(dir.join("claude-1.meta.json"), "{}").unwrap();
-        let handoff = handoff_for(&dir.join("claude-1.html"), Scheme::Dark).unwrap();
-        assert_eq!(
-            handoff.path,
-            dir.join("claude-1.md").canonicalize().unwrap()
-        );
+        let page = dir.join("claude-1.md");
+        std::fs::write(&page, "x\n").unwrap();
+        std::fs::write(dir.join("claude-1.meta.json"), r#"{"agent":"claude"}"#).unwrap();
+        let handoff = handoff_for(&page, Scheme::Dark).unwrap();
+        assert_eq!(handoff.path, page.canonicalize().unwrap());
         assert_eq!(handoff.source, None);
         assert!(!handoff.source_backed);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn should_point_at_a_browser_when_html_has_no_markdown_and_meta_beside_it() {
+    fn should_point_at_a_browser_when_the_file_is_html_even_beside_an_agent_page() {
         let dir = scratch("plain-html");
         for name in ["page.html", "page.htm", "PAGE.HTML"] {
-            std::fs::write(dir.join(name), "<p>x</p>").unwrap();
-            let error = handoff_for(&dir.join(name), Scheme::Dark).unwrap_err();
+            let path = dir.join(name);
+            std::fs::write(&path, "<p>x</p>").unwrap();
+            std::fs::write(path.with_extension("md"), "x\n").unwrap();
+            std::fs::write(path.with_extension("meta.json"), r#"{"agent":"pi"}"#).unwrap();
+            let error = handoff_for(&path, Scheme::Dark).unwrap_err();
             assert!(error.contains(name), "{error}");
             assert!(error.ends_with(PLAIN_HTML), "{error}");
         }
-        // An exported page beside its source has no meta file: still plain HTML.
-        std::fs::write(dir.join("notes.html"), "<p>x</p>").unwrap();
-        std::fs::write(dir.join("notes.md"), "x\n").unwrap();
-        assert!(handoff_for(&dir.join("notes.html"), Scheme::Dark).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -3,8 +3,8 @@ mod page_cmd;
 use limpid_core::{
     AGENT_INSTRUCTIONS,
     agent_page::{self, PageMeta},
+    page_meta::is_agent_page,
     paths::Paths,
-    render,
 };
 use serde_json::Value;
 use std::{
@@ -44,30 +44,6 @@ fn run() -> Result<(), Box<dyn Error>> {
     let paths = paths();
     match args.first().and_then(|arg| arg.to_str()) {
         Some("instructions") if args.len() == 1 => println!("{AGENT_INSTRUCTIONS}"),
-        Some("render") if args.len() == 2 => {
-            let path = Path::new(&args[1]);
-            let source = std::fs::read_to_string(path)?;
-            let settings = load_settings(&paths)?;
-            let rendered = render::render_with_paths(
-                &source,
-                render::RenderMode::File,
-                &settings.questions.headings,
-                &paths,
-            );
-            let html = render::page_with_paths(&rendered, "", &paths);
-            let cache = cache_dir(&paths)?;
-            std::fs::create_dir_all(&cache)?;
-            let name = path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .unwrap_or("page");
-            let destination = cache.join(format!("{name}-{}.html", std::process::id()));
-            std::fs::write(
-                &destination,
-                render::externalize_assets(&html, &cache, &paths)?,
-            )?;
-            println!("{}", destination.display());
-        }
         Some("send") if args.len() == 1 => send()?,
         Some("feedback") => feedback(&args[1..], &paths)?,
         Some("codex") => codex(&args[1..], &paths)?,
@@ -94,7 +70,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some("clipboard") if args.len() == 2 && args[1] == "image" => clipboard_image()?,
         _ => {
             return Err(
-                "usage: limpid-core render FILE.md | math FILE.md [--json] | claude [spec] | claude-index | codex [spec] [--session ID] [--transcript PATH] | codex-hook | pi [spec] | transcript AGENT PATH|- [spec] [--feedback-sock PATH] | feedback [--json] [--session ID [--spec S]] [PAGE] | grammars list|sync | instructions | send | page blocks|save|edit-block|review|deliver|send|close|export PAGE [FILE] | unsent [--json] [--all] | undeliver PAGE --reason TEXT | listen SOCKET | ack SOCKET ID 0|1 [queued] | clipboard image".into(),
+                "usage: limpid-core math FILE.md [--json] | claude [spec] | claude-index | codex [spec] [--session ID] [--transcript PATH] | codex-hook | pi [spec] | transcript AGENT PATH|- [spec] [--feedback-sock PATH] | feedback [--json] [--session ID [--spec S]] [PAGE] | grammars list|sync | instructions | send | page blocks|save|edit-block|review|deliver|send|close|export PAGE [FILE] | unsent [--json] [--all] | undeliver PAGE --reason TEXT | listen SOCKET | ack SOCKET ID 0|1 [queued] | clipboard image".into(),
             );
         }
     }
@@ -271,7 +247,6 @@ fn codex(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn Error
     write_agent_page(
         "codex",
         &turns.turns,
-        turns.model.as_deref(),
         spec,
         Some(identity),
         Some(source),
@@ -361,7 +336,6 @@ fn stdin_agent(agent: &'static str, spec: &str, paths: &Paths) -> Result<(), Box
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
     let value: Value = serde_json::from_str(&input)?;
-    let model = value.get("model").and_then(Value::as_str);
     let session = value
         .get("session_id")
         .and_then(Value::as_str)
@@ -408,7 +382,6 @@ fn stdin_agent(agent: &'static str, spec: &str, paths: &Paths) -> Result<(), Box
     write_agent_page(
         agent,
         &turns,
-        model,
         spec,
         session,
         source,
@@ -536,10 +509,22 @@ fn transcript(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn 
     } else {
         (std::fs::read_to_string(path)?, Some(PathBuf::from(path)))
     };
-    let (agent, (turns, session, model)): (&'static str, _) = match agent {
-        "pi" => ("pi", limpid_core::pi::parse_session(&input)),
-        "claude" => ("claude", limpid_core::claude::parse_transcript(&input)),
-        "opencode" => ("opencode", limpid_core::opencode::parse_export(&input)?),
+    type Parsed = (
+        Vec<limpid_core::codex::Turn>,
+        Option<String>,
+        Option<String>,
+    );
+    let without_model = |(turns, session, _): Parsed| (turns, session);
+    let (agent, (turns, session)): (&'static str, _) = match agent {
+        "pi" => ("pi", without_model(limpid_core::pi::parse_session(&input))),
+        "claude" => (
+            "claude",
+            without_model(limpid_core::claude::parse_transcript(&input)),
+        ),
+        "opencode" => (
+            "opencode",
+            without_model(limpid_core::opencode::parse_export(&input)?),
+        ),
         "codex" => {
             let parsed = limpid_core::codex::parse_rollout(&input);
             let session = input
@@ -547,7 +532,7 @@ fn transcript(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn 
                 .filter_map(|line| serde_json::from_str::<Value>(line).ok())
                 .find(|record| record["type"] == "session_meta")
                 .and_then(|record| record.pointer("/payload/id")?.as_str().map(str::to_owned));
-            ("codex", (parsed.turns, session, parsed.model))
+            ("codex", (parsed.turns, session))
         }
         _ => return Err(USAGE.into()),
     };
@@ -557,7 +542,6 @@ fn transcript(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn 
     write_agent_page(
         agent,
         &turns,
-        model.as_deref(),
         spec,
         session,
         source,
@@ -571,7 +555,6 @@ fn transcript(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn 
 fn write_agent_page(
     agent: &'static str,
     turns: &[limpid_core::codex::Turn],
-    model: Option<&str>,
     spec: &str,
     session_id: Option<String>,
     source: Option<PathBuf>,
@@ -579,19 +562,17 @@ fn write_agent_page(
     cwd: Option<String>,
     paths: &Paths,
 ) -> Result<(), Box<dyn Error>> {
-    let settings = load_settings(paths)?;
+    load_settings(paths)?;
     let destination = agent_page::write_page(
         turns,
         spec,
         agent_page::PageSession {
             agent,
-            model,
             session_id,
             source,
             feedback_sock,
             cwd,
         },
-        &settings.questions.headings,
         paths,
     )?;
     println!("{}", destination.display());
@@ -689,53 +670,45 @@ fn feedback(args: &[std::ffi::OsString], paths: &Paths) -> Result<(), Box<dyn Er
     } else {
         parsed.page.ok_or("feedback requires a page or --session")?
     };
-    let is_agent_markdown = page.extension().and_then(|extension| extension.to_str()) == Some("md")
-        && page.with_extension("meta.json").exists();
-    let page = if is_agent_markdown {
-        page.with_extension("html")
-    } else {
-        page
+    let file_name = |page: &Path| {
+        page.file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
     };
-    let (title, agent, context, replies) =
-        if page.extension().and_then(|extension| extension.to_str()) == Some("md") {
-            let title = page
-                .file_stem()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            (
-                title,
-                "file".to_owned(),
-                "file".to_owned(),
-                limpid_core::replies::read_file_feedback(&page, &page)?,
-            )
+    let (title, agent, context, replies) = if is_agent_page(&page) {
+        let meta: PageMeta =
+            serde_json::from_slice(&std::fs::read(page.with_extension("meta.json"))?)?;
+        let spec = if meta.turn_spec.is_empty() {
+            "0"
         } else {
-            let mut meta_path = page.clone();
-            meta_path.set_extension("meta.json");
-            let meta: PageMeta = serde_json::from_slice(&std::fs::read(&meta_path)?)?;
-            let spec = if meta.turn_spec.is_empty() {
-                "0".to_owned()
-            } else {
-                meta.turn_spec.clone()
-            };
-            let title = if meta.title.is_empty() {
-                page.file_stem()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            } else {
-                meta.title.clone()
-            };
-            let context = if meta.agent == "file" {
-                "file".to_owned()
-            } else {
-                format!("turn {spec}")
-            };
-            (
-                title,
-                meta.agent.clone(),
-                context,
-                agent_page::page_annotations(&page)?,
-            )
+            &meta.turn_spec
         };
+        let context = if meta.agent == "file" {
+            "file".to_owned()
+        } else {
+            format!("turn {spec}")
+        };
+        let title = if meta.title.is_empty() {
+            file_name(&page)
+        } else {
+            meta.title
+        };
+        (
+            title,
+            meta.agent,
+            context,
+            limpid_core::replies::read_annotations_file(&page)?,
+        )
+    } else if page.extension().is_some_and(|extension| extension == "md") {
+        (
+            file_name(&page),
+            "file".to_owned(),
+            "file".to_owned(),
+            limpid_core::replies::read_file_feedback(&page, &page)?,
+        )
+    } else {
+        return Err(format!("{}: not an agent page or a .md file", page.display()).into());
+    };
     if parsed.json {
         println!("{}", serde_json::to_string(&replies)?);
     } else if !replies.has_feedback() {
@@ -755,7 +728,7 @@ fn page_for_meta(meta: &Path) -> PathBuf {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let stem = name.strip_suffix(".meta.json").unwrap_or(&name);
-    meta.with_file_name(format!("{stem}.html"))
+    meta.with_file_name(format!("{stem}.md"))
 }
 
 fn resolve_session_page(
@@ -934,9 +907,8 @@ mod tests {
     use super::*;
 
     fn write_agent_page_set(cache: &Path, name: &str, sidecar: Option<&str>) -> PathBuf {
-        let page = cache.join(format!("{name}.html"));
-        std::fs::write(&page, "<html><body></body></html>").unwrap();
-        std::fs::write(page.with_extension("md"), "# Q\n").unwrap();
+        let page = cache.join(format!("{name}.md"));
+        std::fs::write(&page, "# Q\n").unwrap();
         std::fs::write(
             page.with_extension("meta.json"),
             r#"{"agent":"claude","turn_spec":"2","title":"Pick a store"}"#,
@@ -955,14 +927,7 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let page =
             write_agent_page_set(&cache, "claude-abc", Some(r#"{"replies":{"q1":"SQLite"}}"#));
-        let from_html = agent_page::page_annotations(&page).unwrap();
-        assert_eq!(
-            from_html.replies.get("q1").map(String::as_str),
-            Some("SQLite")
-        );
         assert!(agent_page::page_has_feedback(&page));
-        let args = vec![page.with_extension("md").into_os_string(), "--json".into()];
-        feedback(&args, &Paths::default()).unwrap();
         let args = vec![page.clone().into_os_string(), "--json".into()];
         feedback(&args, &Paths::default()).unwrap();
         std::fs::remove_dir_all(&cache).unwrap();
@@ -973,12 +938,12 @@ mod tests {
         use std::ffi::OsString;
         let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
         assert_eq!(
-            parse_feedback_args(&args(&["a.html"])).unwrap(),
+            parse_feedback_args(&args(&["a.md"])).unwrap(),
             FeedbackArgs {
                 json: false,
                 session: None,
                 spec: None,
-                page: Some(PathBuf::from("a.html")),
+                page: Some(PathBuf::from("a.md")),
             }
         );
         assert_eq!(
@@ -992,8 +957,8 @@ mod tests {
         );
         for bad in [
             vec![],
-            vec!["--session", "s", "b.html"],
-            vec!["a.html", "b.html"],
+            vec!["--session", "s", "b.md"],
+            vec!["a.md", "b.md"],
             vec!["--session"],
             vec!["--nope"],
         ] {

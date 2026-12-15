@@ -1,7 +1,6 @@
-//! The document model: Markdown parsed once into blocks and inlines that both
-//! the HTML emitter and the native viewer read.
+//! The document model: Markdown parsed once into blocks and inlines, which the
+//! viewer lays out.
 
-use crate::render::{self, RenderMode};
 use crate::settings::Settings;
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag};
 use std::collections::HashMap;
@@ -16,15 +15,6 @@ pub enum Mode {
     Agent,
 }
 
-impl From<Mode> for RenderMode {
-    fn from(mode: Mode) -> Self {
-        match mode {
-            Mode::File => RenderMode::File,
-            Mode::Agent => RenderMode::Agent,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Doc {
     pub title: Option<String>,
@@ -34,10 +24,8 @@ pub struct Doc {
     pub toc: Vec<TocEntry>,
     /// Question fields in document order.
     pub fields: Vec<FieldRef>,
-    /// How `source` was parsed; `html::emit` renders it the same way.
+    /// How `source` was parsed.
     pub(crate) mode: Mode,
-    /// The question headings in force when `source` was parsed.
-    pub(crate) question_headings: Vec<String>,
 }
 
 impl Doc {
@@ -176,8 +164,7 @@ pub enum BlockKind {
         title: Option<String>,
     },
     /// Sanitized by ammonia in file mode. In agent mode the raw text exactly as
-    /// written (not HTML-escaped): the viewer shows it as text and `html::emit`
-    /// escapes it.
+    /// written (not HTML-escaped): the viewer shows it as text.
     Html(String),
     /// A question under a questions heading: the prompt and its suggested
     /// answers. Replaces the numbered list item it came from.
@@ -250,7 +237,7 @@ pub fn parse(markdown: &str, mode: Mode, settings: &Settings) -> Doc {
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_MATH
         | Options::ENABLE_GFM;
-    let (protected, offsets) = render::protect_prose(markdown, options);
+    let (protected, offsets) = protect_prose(markdown, options);
     let events: Vec<_> = Parser::new_ext(&protected, options)
         .into_offset_iter()
         .map(|(event, range)| (event, offsets[range.start]..offsets[range.end]))
@@ -278,7 +265,6 @@ pub fn parse(markdown: &str, mode: Mode, settings: &Settings) -> Doc {
         toc: builder.toc,
         fields,
         mode,
-        question_headings: headings.clone(),
     }
 }
 
@@ -539,7 +525,7 @@ impl<'a> Builder<'a> {
         {
             self.questions_level = Some(level);
         }
-        let id = render::unique_heading_id(&text, &mut self.used);
+        let id = unique_heading_id(&text, &mut self.used);
         if self.title.as_deref().is_none_or(str::is_empty) && !text.is_empty() {
             self.title = Some(text.clone());
         }
@@ -796,7 +782,7 @@ impl<'a> Builder<'a> {
     fn push_html(&mut self, raw: String, range: Range<usize>, blocks: &mut Vec<Block>) {
         let kind = match self.mode {
             Mode::Agent => BlockKind::Html(raw),
-            Mode::File => match render::parse_saved_annotation(&raw) {
+            Mode::File => match parse_saved_annotation(&raw) {
                 Some((field, text)) => BlockKind::Annotation {
                     target: blocks
                         .last()
@@ -916,8 +902,140 @@ impl<'a> Builder<'a> {
     }
 }
 
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            out.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else if ch.is_whitespace() || ch == '-' || ch == '_' {
+            dash = true;
+        }
+    }
+    if out.is_empty() {
+        "section".into()
+    } else {
+        out.chars().take(60).collect()
+    }
+}
+
+/// A slug for `text` that no earlier heading in `used` already took.
+fn unique_heading_id(text: &str, used: &mut HashMap<String, usize>) -> String {
+    let base = slug(text);
+    let mut id = base.clone();
+    let mut suffix = 2;
+    while used.contains_key(&id) {
+        id = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    used.insert(id.clone(), 1);
+    id
+}
+
+/// A saved annotation comment: the reply's question id (`None` for a plain
+/// comment) and its text, with the `-->` escape undone.
+fn parse_saved_annotation(raw: &str) -> Option<(Option<String>, String)> {
+    let value = raw.trim();
+    if let Some(rest) = value.strip_prefix("<!-- limpid reply ") {
+        let (field, body) = rest.split_once('\n')?;
+        if !crate::replies::valid_question_id(field) {
+            return None;
+        }
+        return Some((Some(field.to_owned()), annotation_body(body)?));
+    }
+    let body = annotation_body(value.strip_prefix("<!-- limpid comment\n")?)?;
+    Some((None, body))
+}
+
+fn annotation_body(body: &str) -> Option<String> {
+    Some(
+        body.trim_end()
+            .strip_suffix("-->")?
+            .trim_end()
+            .replace("--&gt;", "-->"),
+    )
+}
+
+fn safe_url(url: &str) -> bool {
+    let prefix = url.split(['/', '#', '?']).next().unwrap_or("");
+    let Some((scheme, _)) = prefix.split_once(':') else {
+        return true;
+    };
+    let scheme: String = scheme
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace() && !ch.is_ascii_control())
+        .flat_map(char::to_lowercase)
+        .collect();
+    matches!(scheme.as_str(), "http" | "https" | "mailto" | "file")
+}
+
+// Insert Markdown escapes only in ordinary text. Keep a boundary map so all
+// source attributes and copy operations continue to address the original bytes.
+fn protect_prose(source: &str, options: Options) -> (String, Vec<usize>) {
+    let mut insert = vec![false; source.len()];
+    let plain = options - Options::ENABLE_MATH - Options::ENABLE_STRIKETHROUGH;
+    for (event, range) in Parser::new_ext(source, plain).into_offset_iter() {
+        if !matches!(event, Event::Text(_)) {
+            continue;
+        }
+        let bytes = source.as_bytes();
+        for i in range {
+            if bytes[i] == b'$'
+                && bytes[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
+                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+                && (i == 0 || bytes[i - 1] != b'$')
+            {
+                insert[i] = true;
+            }
+        }
+    }
+    let escape = |input: &str, flags: &[bool]| {
+        let mut offsets = Vec::new();
+        for (i, _) in input.bytes().enumerate() {
+            if flags[i] {
+                offsets.push(i);
+            }
+            offsets.push(i);
+        }
+        let mut bytes = Vec::new();
+        for (i, byte) in input.bytes().enumerate() {
+            if flags[i] {
+                bytes.push(b'\\');
+            }
+            bytes.push(byte);
+        }
+        offsets.push(input.len());
+        (String::from_utf8(bytes).unwrap(), offsets)
+    };
+    let (currency_safe, first_map) = escape(source, &insert);
+    let mut tildes = vec![false; currency_safe.len()];
+    for (event, range) in
+        Parser::new_ext(&currency_safe, options - Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+    {
+        if !matches!(event, Event::Text(_)) {
+            continue;
+        }
+        let bytes = currency_safe.as_bytes();
+        for i in range {
+            if bytes[i] == b'~'
+                && bytes[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
+                && (i == 0 || bytes[i - 1] != b'~')
+                && bytes.get(i + 1) != Some(&b'~')
+            {
+                tildes[i] = true;
+            }
+        }
+    }
+    let (text, second_map) = escape(&currency_safe, &tildes);
+    (text, second_map.into_iter().map(|i| first_map[i]).collect())
+}
+
 fn safe_href(url: &str) -> String {
-    if render::safe_url(url) {
+    if safe_url(url) {
         url.to_owned()
     } else {
         "#".into()
@@ -1242,6 +1360,103 @@ mod tests {
     }
 
     #[test]
+    fn should_ignore_case_when_a_configured_heading_has_several_words() {
+        let mut settings = Settings::default();
+        settings.questions.headings = vec!["Decisions needed".into()];
+        let doc = parse(
+            "# DECISIONS NEEDED\n\n1. Pick one?\n",
+            Mode::Agent,
+            &settings,
+        );
+        assert_eq!(
+            doc.fields,
+            vec![FieldRef {
+                id: "q1".into(),
+                block_index: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn should_number_fields_across_sections_when_questions_appear_twice() {
+        let doc = agent(
+            "## Questions\n\n1. Choose?\n   - A\n   - B\n2. Why?\n\n## Other\n\n1. Not a question\n\n### Questions\n\n- Bullet ignored\n\n1. Last?",
+        );
+        let ids: Vec<_> = doc.fields.iter().map(|field| field.id.as_str()).collect();
+        assert_eq!(ids, ["q1", "q2", "q3"]);
+        let last = &doc.blocks[doc.fields[2].block_index];
+        let BlockKind::Field {
+            prompt, options, ..
+        } = &last.kind
+        else {
+            panic!("{last:?}");
+        };
+        assert_eq!(prompt, &vec![text("Last?")]);
+        assert!(options.is_empty());
+    }
+
+    #[test]
+    fn should_keep_ids_unique_when_a_heading_already_has_a_numbered_name() {
+        let doc = file("## Same\n\n## Same\n\n## Same-2");
+        let ids: Vec<_> = doc.toc.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["same", "same-2", "same-2-2"]);
+    }
+
+    #[test]
+    fn should_bound_the_id_but_not_the_title_when_a_heading_is_very_long() {
+        let title = "A".repeat(400);
+        let doc = file(&format!("# {title}"));
+        assert_eq!(doc.toc[0].id.len(), 60);
+        assert_eq!(doc.title.as_deref(), Some(title.as_str()));
+    }
+
+    #[test]
+    fn should_keep_prices_tildes_and_offsets_when_prose_uses_math_delimiters() {
+        let source = "- Core **$0.014–$0.041 per paper** (mean ~$0.023), down from ~$0.12.\n\n~approx~ and ~~removed~~; `~$2~`; $x^2$; $$5$$.\n\nUnicode café.\n";
+        for mode in [Mode::File, Mode::Agent] {
+            let doc = parse(source, mode, &Settings::default());
+            let BlockKind::List { items, .. } = &doc.blocks[0].kind else {
+                panic!("{:?}", doc.blocks[0]);
+            };
+            let BlockKind::Paragraph(inlines) = &items[0].blocks[0].kind else {
+                panic!("{:?}", items[0]);
+            };
+            assert!(
+                inlines.iter().any(|inline| matches!(
+                    inline,
+                    Inline::Strong(inner) if plain_text(inner) == "$0.014–$0.041 per paper"
+                )),
+                "{inlines:?}"
+            );
+            assert_eq!(
+                plain_text(inlines),
+                "Core $0.014–$0.041 per paper (mean ~$0.023), down from ~$0.12."
+            );
+            let BlockKind::Paragraph(inlines) = &doc.blocks[1].kind else {
+                panic!("{:?}", doc.blocks[1]);
+            };
+            assert!(plain_text(inlines).starts_with("~approx~ and removed; "));
+            assert!(inlines.contains(&Inline::Strike(vec![text("removed")])));
+            assert!(inlines.contains(&Inline::Code("~$2~".into())));
+            let latex: Vec<_> = inlines
+                .iter()
+                .filter_map(|inline| match inline {
+                    Inline::Math { latex, .. } => Some(latex.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(latex, ["x^2", "5"]);
+            assert_eq!(doc.blocks[2].src.start, source.find("Unicode").unwrap());
+            assert_eq!(doc.blocks[2].src.end, source.len());
+        }
+        let doc = agent(r"Escaped \$2 and \~literal\~; ```");
+        let BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else {
+            panic!("{:?}", doc.blocks);
+        };
+        assert!(plain_text(inlines).starts_with("Escaped $2 and ~literal~"));
+    }
+
+    #[test]
     fn should_not_make_fields_when_questions_have_only_bullets_or_nesting() {
         let doc = agent("## Questions\n\n- bullet\n\n1. Main?\n   1. nested numbered\n");
         assert_eq!(doc.fields.len(), 1);
@@ -1420,16 +1635,14 @@ mod tests {
         let markdown = "#\n\n# Real\n";
         let doc = file(markdown);
         assert_eq!(doc.title.as_deref(), Some("Real"));
-        let rendered = render::render_markdown(markdown);
-        assert_eq!(rendered.title, "Real");
-        let emitted = crate::html::emit_rendered(&doc, &crate::html::EmitOptions::default());
-        assert_eq!(emitted.title, rendered.title);
+        assert_eq!(agent(markdown).title.as_deref(), Some("Real"));
     }
 
     #[test]
     fn should_take_title_from_first_heading_when_there_is_no_metadata() {
         assert_eq!(file("## Hello\n\ntext").title.as_deref(), Some("Hello"));
         assert_eq!(file("just text").title, None);
+        assert_eq!(agent("just text").title, None);
     }
 
     #[test]
@@ -1447,6 +1660,18 @@ mod tests {
         };
         assert_eq!(href, "https://example.org");
         assert_eq!(title.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn should_rewrite_href_when_link_is_a_data_url() {
+        let doc = agent("[bad](data:text/html,hi)");
+        let BlockKind::Paragraph(inlines) = &doc.blocks[0].kind else {
+            panic!();
+        };
+        assert!(
+            matches!(&inlines[0], Inline::Link { href, .. } if href == "#"),
+            "{inlines:?}"
+        );
     }
 
     #[test]
@@ -1589,5 +1814,16 @@ mod tests {
                 .all(|inline| !matches!(inline, Inline::Math { .. }))
         );
         assert_eq!(plain_text(inlines), "It costs $5 and $6 total.");
+    }
+
+    #[test]
+    fn should_keep_every_byte_when_a_paragraph_is_ten_megabytes() {
+        let body = "x".repeat(10 * 1024 * 1024);
+        let doc = agent(&format!("# Big\n\n{body}"));
+        let BlockKind::Paragraph(inlines) = &doc.blocks[1].kind else {
+            panic!("the body is not a paragraph");
+        };
+        assert_eq!(plain_text(inlines).len(), body.len());
+        assert_eq!(doc.blocks[1].src, 7..7 + body.len());
     }
 }

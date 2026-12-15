@@ -1,0 +1,12 @@
+title: Some("Notes")
+toc:
+  h2 "Same" id="same"
+  h2 "Same" id="same-2"
+fields:
+blocks:
+  [0] heading level=2 id="same" anchor="same" @ 21..29 "## Same\n"
+    text "Same"
+  [1] heading level=2 id="same-2" anchor="same-2" @ 30..38 "## Same\n"
+    text "Same"
+  [2] html "<script>alert(1)</script>\n" @ 39..65 "<script>alert(1)</script>\n"
+  [3] code lang=Some("rust") text="fn main() {}\n" @ 66..90 "```rust\nfn main() {}\n```"

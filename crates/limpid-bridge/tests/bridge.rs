@@ -191,14 +191,17 @@ fn should_reassemble_frames_when_bytes_arrive_one_at_a_time() {
     let frame = Frame {
         id: 9,
         body: Body::Hello {
-            version: 1,
+            version: PROTOCOL_VERSION,
             route: "ro\u{e9}\u{1F600}".into(),
         },
     };
     let bytes = encode_frame(&frame).unwrap();
     let mut dec = Decoder::default();
     for (i, b) in bytes.iter().enumerate() {
-        assert!(dec.next_item().unwrap().is_none(), "early frame at byte {i}");
+        assert!(
+            dec.next_item().unwrap().is_none(),
+            "early frame at byte {i}"
+        );
         dec.push(&[*b]);
     }
     match dec.next_item().unwrap() {
@@ -236,7 +239,7 @@ fn should_accept_fragmented_open_over_socket_when_sender_writes_in_pieces() {
     let h = harness("fragsock");
     let mut s = raw_connect(&h);
     s.write_all(&raw_frame(Body::Hello {
-        version: 1,
+        version: PROTOCOL_VERSION,
         route: "r".into(),
     }))
     .unwrap();
@@ -258,7 +261,10 @@ fn should_accept_fragmented_open_over_socket_when_sender_writes_in_pieces() {
 fn should_reject_oversized_length_when_frame_exceeds_limit() {
     let mut dec = Decoder::default();
     dec.push(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes());
-    assert!(matches!(dec.next_item(), Err(BridgeError::FrameTooLarge(_))));
+    assert!(matches!(
+        dec.next_item(),
+        Err(BridgeError::FrameTooLarge(_))
+    ));
 }
 
 #[test]
@@ -290,7 +296,7 @@ fn should_report_frame_too_large_and_close_when_peer_sends_oversized_length() {
     let h = harness("oversize");
     let mut s = raw_connect(&h);
     s.write_all(&raw_frame(Body::Hello {
-        version: 1,
+        version: PROTOCOL_VERSION,
         route: "r".into(),
     }))
     .unwrap();
@@ -323,6 +329,18 @@ fn should_report_incompatible_version_when_handshake_versions_differ() {
 }
 
 #[test]
+fn should_refuse_a_release_that_names_pages_by_html_when_it_connects() {
+    let h = harness("version-1");
+    let BridgeError::Remote { code, message } =
+        Relay::connect_with_version(&h.sock, "r", 1).err().unwrap()
+    else {
+        panic!("not a refusal by the other side");
+    };
+    assert_eq!(code, ErrorCode::IncompatibleVersion);
+    assert_eq!(message, "peer speaks version 1; this side speaks 2");
+}
+
+#[test]
 fn should_require_hello_when_first_message_is_open() {
     let h = harness("nohello");
     let mut s = raw_connect(&h);
@@ -344,7 +362,7 @@ fn should_answer_malformed_and_keep_connection_when_body_is_not_json() {
     let h = harness("badjson");
     let mut s = raw_connect(&h);
     s.write_all(&raw_frame(Body::Hello {
-        version: 1,
+        version: PROTOCOL_VERSION,
         route: "r".into(),
     }))
     .unwrap();
