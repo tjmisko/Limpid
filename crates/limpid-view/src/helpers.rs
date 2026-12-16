@@ -282,6 +282,8 @@ fn spawn(job: &HelperJob) -> std::io::Result<(Group, Receiver<String>)> {
 mod tests {
     use super::*;
 
+    limpid_testkit::stub!();
+
     fn settings(source: &str) -> Settings {
         Settings::parse(source).unwrap()
     }
@@ -440,11 +442,13 @@ mod tests {
         assert!(jobs.is_empty(), "{jobs:?}");
     }
 
+    /// A job that runs `script` as a stub (see `limpid_testkit`).
     fn shell_job(kind: HelperKind, script: &str, hashes: &[&str], limit: Duration) -> HelperJob {
+        let stub = stub(script);
         HelperJob {
             kind,
-            program: PathBuf::from("/bin/sh"),
-            args: vec!["-c".into(), script.into()],
+            program: stub.program,
+            args: stub.args.into_iter().map(Into::into).collect(),
             hashes: hashes.iter().map(|hash| (*hash).to_owned()).collect(),
             time_limit: limit,
         }
@@ -467,7 +471,7 @@ mod tests {
         let mut helpers = Helpers::default();
         let deferred = helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "exit 0",
+            "exit=0",
             &["aa", "bb"],
             Duration::from_secs(30),
         )]);
@@ -481,7 +485,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "exit 3",
+            "exit=3",
             &["aa"],
             Duration::from_secs(30),
         )]);
@@ -495,7 +499,7 @@ mod tests {
         let started = Instant::now();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "sleep 30",
+            "sleep=30",
             &["aa"],
             Duration::from_secs(60),
         )]);
@@ -508,7 +512,8 @@ mod tests {
     fn should_kill_a_child_and_its_children_when_the_time_limit_passes() {
         let marker =
             std::env::temp_dir().join(format!("limpid-helper-kill-{}", std::process::id()));
-        let script = format!("sleep 30 & echo $! > {}; wait", marker.display());
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("child={};sleep=30", marker.display());
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
@@ -516,23 +521,15 @@ mod tests {
             &["aa"],
             Duration::from_millis(1),
         )]);
-        let grandchild = loop {
-            if let Ok(text) = std::fs::read_to_string(&marker)
-                && let Ok(pid) = text.trim().parse::<i32>()
-            {
-                break pid;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let grandchild = limpid_testkit::read_pid(&marker);
         std::thread::sleep(Duration::from_millis(20));
         let ready = helpers.poll(Instant::now(), &|_, _| false);
         assert!(ready.is_empty());
         assert!(!helpers.busy());
-        std::thread::sleep(Duration::from_millis(100));
-        let alive = std::path::Path::new(&format!("/proc/{grandchild}")).exists()
-            && std::fs::read_to_string(format!("/proc/{grandchild}/stat"))
-                .is_ok_and(|stat| !stat.contains(") Z"));
-        assert!(!alive, "the grandchild must not outlive the helper");
+        assert!(
+            limpid_testkit::wait_until_gone(grandchild),
+            "the grandchild must not outlive the helper"
+        );
         std::fs::remove_file(marker).unwrap();
     }
 
@@ -540,7 +537,8 @@ mod tests {
     fn should_kill_running_children_when_dropped() {
         let marker =
             std::env::temp_dir().join(format!("limpid-helper-drop-{}", std::process::id()));
-        let script = format!("echo $$ > {}; sleep 30", marker.display());
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("pid={};sleep=30", marker.display());
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
@@ -548,17 +546,10 @@ mod tests {
             &["aa"],
             Duration::from_secs(60),
         )]);
-        let pid = loop {
-            if let Ok(text) = std::fs::read_to_string(&marker)
-                && let Ok(pid) = text.trim().parse::<i32>()
-            {
-                break pid;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let pid = limpid_testkit::read_pid(&marker);
         drop(helpers);
         assert!(
-            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            limpid_testkit::wait_until_gone(pid),
             "dropping the page must not leave a helper behind"
         );
         std::fs::remove_file(marker).unwrap();
@@ -569,13 +560,13 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "sleep 30",
+            "sleep=30",
             &["aa"],
             Duration::from_secs(60),
         )]);
         let deferred = helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "exit 0",
+            "exit=0",
             &["bb"],
             Duration::from_secs(60),
         )]);
@@ -629,7 +620,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "printf '\\n  \\nlatex: bad formula\\nsecond line\\n' >&2; exit 1",
+            "err=;err=  ;err=latex: bad formula;err=second line;exit=1",
             &["aa"],
             Duration::from_secs(30),
         )]);
@@ -650,7 +641,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "exit 2",
+            "exit=2",
             &["aa"],
             Duration::from_secs(30),
         )]);
@@ -663,7 +654,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "echo warning >&2; exit 0",
+            "err=warning;exit=0",
             &["aa"],
             Duration::from_secs(30),
         )]);
@@ -675,7 +666,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "sleep 30",
+            "sleep=30",
             &["aa"],
             Duration::from_millis(1),
         )]);
@@ -689,7 +680,7 @@ mod tests {
         let mut helpers = Helpers::default();
         helpers.launch(vec![shell_job(
             HelperKind::Math,
-            "yes 'noise noise noise' | head -c 400000 >&2; exit 1",
+            "flood=400000;exit=1",
             &["aa"],
             Duration::from_secs(30),
         )]);

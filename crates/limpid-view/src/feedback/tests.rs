@@ -14,6 +14,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+limpid_testkit::stub!();
+
 const QUESTIONS: &str = "# Plan\n\nIntro paragraph.\n\n## Questions\n\n1. Which store?\n   - SQLite\n   - Postgres\n2. Why?\n";
 
 #[derive(Default)]
@@ -922,7 +924,7 @@ fn should_not_write_when_autosaving_without_changes() {
 fn should_not_wake_the_agent_when_autosaving() {
     let dir = scratch("autosave-quiet");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat >> '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("append={}", delivered.display()));
     let mut h = harness_with("autosave-quiet-page", QUESTIONS, false, &settings);
     h.use_native();
     h.fb.act(FeedbackAction::OpenReply, Some(&h.field_src("q2")));
@@ -1300,7 +1302,7 @@ fn should_refuse_to_quit_while_anything_is_unsaved() {
 fn should_save_and_deliver_when_writing_and_sending() {
     let dir = scratch("send-target");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut h = harness_with("send", QUESTIONS, false, &settings);
     h.fb.act(FeedbackAction::PickOption(2), Some(&h.field_src("q1")));
     let result = h.fb.write_and_send();
@@ -1323,7 +1325,7 @@ fn should_save_and_deliver_when_writing_and_sending() {
 fn should_not_wake_the_agent_when_saving_only() {
     let dir = scratch("save-quiet");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat >> '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("append={}", delivered.display()));
     let mut h = harness_with("save-quiet-page", QUESTIONS, false, &settings);
     h.fb.act(FeedbackAction::PickOption(2), Some(&h.field_src("q1")));
     assert_eq!(h.fb.write(), ActionResult::Done("Saved".into()));
@@ -1335,7 +1337,7 @@ fn should_not_wake_the_agent_when_saving_only() {
 fn should_save_and_send_once_when_the_page_closes() {
     let dir = scratch("close-send");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat >> '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("append={}", delivered.display()));
     let mut h = harness_with("close-send-page", QUESTIONS, false, &settings);
     h.fb.act(FeedbackAction::PickOption(2), Some(&h.field_src("q1")));
     assert_eq!(h.fb.close(), ActionResult::Pending(String::new()));
@@ -1355,7 +1357,7 @@ fn should_save_and_send_once_when_the_page_closes() {
 fn should_not_wake_the_agent_when_closing_without_feedback() {
     let dir = scratch("close-quiet");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat >> '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("append={}", delivered.display()));
     let mut h = harness_with("close-quiet-page", QUESTIONS, false, &settings);
     assert_eq!(
         h.fb.close(),
@@ -1372,7 +1374,7 @@ fn should_not_wake_the_agent_when_closing_without_feedback() {
 fn should_write_the_open_box_before_closing() {
     let dir = scratch("close-box");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat >> '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("append={}", delivered.display()));
     let mut h = harness_with("close-box-page", QUESTIONS, false, &settings);
     let src = h.field_src("q2");
     h.fb.act(FeedbackAction::OpenReply, Some(&src));
@@ -1404,7 +1406,7 @@ fn should_write_the_open_box_before_closing() {
 #[test]
 fn should_keep_the_page_open_with_disconnected_from_agent_session_when_socket_and_pane_both_fail() {
     // Reading stdin first keeps the write from racing the exit (EPIPE).
-    let settings = "[reply]\ncommand = \"cat > /dev/null; exit 3\"\n";
+    let settings = &stub_reply_settings("drain;exit=3");
     let mut h = harness_with("fail", QUESTIONS, false, settings);
     h.point_at_socket(&h.dir.join("gone.sock"));
     h.fb.act(FeedbackAction::PickOption(1), Some(&h.field_src("q1")));
@@ -1444,7 +1446,7 @@ fn should_keep_the_page_open_with_disconnected_from_agent_session_when_socket_an
 fn should_close_the_page_and_record_delivery_when_the_reply_command_succeeds() {
     let dir = scratch("command-fallback");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut h = harness_with("command-fallback-page", QUESTIONS, false, &settings);
     h.point_at_socket(&h.dir.join("gone.sock"));
     h.fb.act(FeedbackAction::PickOption(2), Some(&h.field_src("q1")));
@@ -1494,7 +1496,7 @@ fn held_listener(socket: &std::path::Path) -> (Sender<()>, std::thread::JoinHand
 fn should_not_block_the_event_loop_while_a_send_waits_for_the_agent() {
     let dir = scratch("held-send");
     let delivered = dir.join("delivered.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut h = harness_with("held-send-page", QUESTIONS, false, &settings);
     let socket = h.dir.join("agent.sock");
     h.point_at_socket(&socket);
@@ -1560,7 +1562,7 @@ fn should_answer_already_sending_to_a_second_wq_while_one_is_in_flight() {
 #[cfg(unix)]
 #[test]
 fn should_clear_the_disconnected_error_when_a_later_wq_is_delivered() {
-    let settings = "[reply]\ncommand = \"cat > /dev/null; exit 3\"\n";
+    let settings = &stub_reply_settings("drain;exit=3");
     let mut h = harness_with("retry", QUESTIONS, false, settings);
     let socket = h.dir.join("agent.sock");
     h.point_at_socket(&socket);
@@ -1591,7 +1593,7 @@ fn should_clear_the_disconnected_error_when_a_later_wq_is_delivered() {
 #[cfg(unix)]
 #[test]
 fn should_close_without_sending_when_q_follows_a_failed_send() {
-    let settings = "[reply]\ncommand = \"cat > /dev/null; exit 3\"\n";
+    let settings = &stub_reply_settings("drain;exit=3");
     let mut h = harness_with("quit-after-fail", QUESTIONS, false, settings);
     h.point_at_socket(&h.dir.join("gone.sock"));
     h.fb.act(FeedbackAction::PickOption(2), Some(&h.field_src("q1")));
@@ -2520,14 +2522,14 @@ fn export_hook_receives_exact_file_content_and_preserves_export_on_failure() {
     let mut h = harness(QUESTIONS, true);
     let path = h.dir.join("page.md.feedback.md");
     let copied = h.dir.join("clipboard");
-    h.fb.settings.feedback.export_hook = format!("cat > {}", copied.display());
+    h.fb.settings.feedback.export_hook = stub(&format!("cat={}", copied.display())).shell_line();
     h.fb.act(FeedbackAction::PickOption(1), Some(&h.field_src("q1")));
     assert!(matches!(h.fb.export(), ActionResult::Done(_)));
     assert_eq!(
         std::fs::read(&path).unwrap(),
         std::fs::read(&copied).unwrap()
     );
-    h.fb.settings.feedback.export_hook = "cat >/dev/null; exit 7".into();
+    h.fb.settings.feedback.export_hook = stub("drain;exit=7").shell_line();
     let ActionResult::Failed(error) = h.fb.export() else {
         panic!("expected hook failure")
     };
@@ -2557,7 +2559,7 @@ fn export_write_failure_keeps_feedback_saved_and_skips_hook() {
     let path = h.dir.join("page.md.feedback.md");
     std::fs::create_dir(&path).unwrap();
     let copied = h.dir.join("clipboard");
-    h.fb.settings.feedback.export_hook = format!("cat > {}", copied.display());
+    h.fb.settings.feedback.export_hook = stub(&format!("cat={}", copied.display())).shell_line();
     h.fb.act(FeedbackAction::PickOption(1), Some(&h.field_src("q1")));
     assert!(matches!(h.fb.export(), ActionResult::Failed(_)));
     assert!(!h.fb.has_unsaved());
@@ -2604,7 +2606,7 @@ fn should_copy_saved_feedback_led_by_a_link_to_the_original_file_when_copying() 
 fn should_write_no_file_and_run_no_hook_when_copying() {
     let mut h = harness(QUESTIONS, true);
     let hooked = h.dir.join("hooked");
-    h.fb.settings.feedback.export_hook = format!("cat > {}", hooked.display());
+    h.fb.settings.feedback.export_hook = stub(&format!("cat={}", hooked.display())).shell_line();
     h.fb.act(FeedbackAction::PickOption(1), Some(&h.field_src("q1")));
     assert!(matches!(h.fb.copy_feedback(), ActionResult::Done(_)));
     assert!(!h.dir.join("page.md.feedback.md").exists());

@@ -8,6 +8,9 @@ license.workspace = true
 [dependencies]
 interprocess = { version = "2.2", default-features = false }
 
+[dev-dependencies]
+limpid-testkit = { path = "../limpid-testkit" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 signal-hook = "0.3"

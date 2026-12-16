@@ -39,4 +39,5 @@ limpid-bridge = { path = "../limpid-bridge" }
 bundled-fonts = []
 
 [dev-dependencies]
+limpid-testkit = { path = "../limpid-testkit" }
 limpid-view = { path = ".", features = ["bundled-fonts"] }

@@ -1,0 +1,11 @@
+[package]
+name = "limpid-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Test support only: a dev-dependency of the other crates, never linked into
+# a program. No dependencies, so it adds nothing to anyone's build.
+[dependencies]

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/limpid-core", "crates/limpid-platform", "crates/limpid-shared", "crates/limpid-bridge", "crates/limpid","crates/limpid-view"]
+members = ["crates/limpid-core", "crates/limpid-platform", "crates/limpid-shared", "crates/limpid-bridge", "crates/limpid", "crates/limpid-view", "crates/limpid-testkit"]
 resolver = "2"
 
 [workspace.package]

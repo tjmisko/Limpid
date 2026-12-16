@@ -1093,6 +1093,8 @@ pub fn deliver_with_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    limpid_testkit::stub!();
     #[cfg(unix)]
     use std::os::unix::net::UnixListener;
 
@@ -1476,7 +1478,7 @@ mod tests {
     fn reply_does_not_wait_for_background_stderr_to_close() {
         let start = std::time::Instant::now();
         deliver_reply(
-            "cat >/dev/null; sleep 5 & exit 0",
+            &stub("drain;linger=5;exit=0").shell_line(),
             "reply",
             "pi",
             None,
@@ -1489,7 +1491,8 @@ mod tests {
     #[test]
     fn reply_errors_preserve_non_utf8_stderr() {
         let error = deliver_reply(
-            "cat >/dev/null; printf 'bad \\377 error' >&2; exit 7",
+            // "bad \xff error"
+            &stub("drain;errhex=62616420ff206572726f72;exit=7").shell_line(),
             "reply",
             "pi",
             None,
@@ -1501,13 +1504,12 @@ mod tests {
         assert!(message.contains("bad \u{fffd} error"), "{message}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_put_its_own_directory_first_on_path_when_running_the_reply_command() {
         let dir = std::env::temp_dir().join(format!("limpid-send-path-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let seen = dir.join("path");
-        let command = format!("cat >/dev/null; printf '%s' \"$PATH\" > {}", seen.display());
+        let command = stub(&format!("drain;env={}|PATH", seen.display())).shell_line();
         deliver_reply(&command, "reply", "pi", None, None).unwrap();
         let own = std::env::current_exe().unwrap();
         let own = own.parent().unwrap();
@@ -1544,11 +1546,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let message_path = dir.join("message");
         let context_path = dir.join("context");
-        let command = format!(
-            "cat > {}; printf '%s|%s|%s' \"$LIMPID_AGENT\" \"$LIMPID_SESSION\" \"$LIMPID_SOURCE\" > {}",
+        let command = stub(&format!(
+            "cat={};env={}|LIMPID_AGENT|LIMPID_SESSION|LIMPID_SOURCE",
             message_path.display(),
             context_path.display()
-        );
+        ))
+        .shell_line();
         deliver_reply(
             &command,
             "q1: SQLite",
@@ -1560,7 +1563,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&message_path).unwrap(), "q1: SQLite");
         assert_eq!(
             fs::read_to_string(&context_path).unwrap(),
-            "pi|session-42|/tmp/turn.jsonl"
+            "pi\nsession-42\n/tmp/turn.jsonl"
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1610,11 +1613,12 @@ mod tests {
         let review = compose_review(&request, "Design decision").unwrap();
         assert!(review.contains("Use SQLite"));
         assert!(review.contains("Check size"));
-        let command = format!(
-            "cat > '{}'; printf '%s\\n' \"$LIMPID_AGENT\" \"$LIMPID_SESSION\" \"$LIMPID_SOURCE\" > '{}'",
+        let command = stub(&format!(
+            "cat={};env={}|LIMPID_AGENT|LIMPID_SESSION|LIMPID_SOURCE",
             delivered.display(),
             context.display()
-        );
+        ))
+        .shell_line();
         deliver_with_command(&request, &review, &command).unwrap();
         assert_eq!(fs::read_to_string(&delivered).unwrap(), review);
         assert_eq!(
@@ -1648,7 +1652,7 @@ mod tests {
         fs::write(&page, "# Answer\n").unwrap();
         let meta = directory.join("agent.meta.json");
         let delivered = directory.join("delivered.txt");
-        let command = format!("cat > '{}'", delivered.display());
+        let command = stub(&format!("cat={}", delivered.display())).shell_line();
         let request = FeedbackPage {
             path: page.clone(),
             source: None,
@@ -1748,7 +1752,7 @@ mod tests {
         }
 
         fn working_command(&self) -> String {
-            format!("cat > '{}'", self.delivered.display())
+            stub(&format!("cat={}", self.delivered.display())).shell_line()
         }
 
         fn socket(&self) -> PathBuf {
@@ -1874,7 +1878,7 @@ mod tests {
         let fixture = DeliveryFixture::new("both-fail").with_socket();
 
         // Reading stdin first keeps the write from racing the exit (EPIPE).
-        let report = fixture.attempt("cat > /dev/null; echo command failed >&2; exit 3");
+        let report = fixture.attempt(&stub("drain;err=command failed;exit=3").shell_line());
 
         assert_eq!(report.via, DeliveryVia::None);
         assert!(matches!(

@@ -340,7 +340,6 @@ pub fn on_shutdown(notify: impl FnMut() -> bool + Send + 'static) -> io::Result<
 mod tests {
     use super::*;
     use std::{
-        io::{BufRead, BufReader},
         process::Stdio,
         sync::{
             Arc,
@@ -348,57 +347,35 @@ mod tests {
         },
         time::Instant,
     };
-    use windows_sys::Win32::{
-        Foundation::WAIT_TIMEOUT,
-        System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
-        UI::WindowsAndMessaging::{FindWindowW, SendMessageW},
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageW};
 
-    /// Whether process `pid` is still running.
-    fn alive(pid: u32) -> bool {
-        // SAFETY: the handle is checked, used for one wait, and closed.
-        unsafe {
-            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-            if handle.is_null() {
-                return false;
-            }
-            let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
-            CloseHandle(handle);
-            running
-        }
-    }
+    limpid_testkit::stub!();
 
-    fn wait_until_gone(pid: u32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while alive(pid) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        !alive(pid)
-    }
+    use limpid_testkit::{process_alive as alive, wait_until_gone};
 
-    /// A PowerShell child that starts a grandchild, prints its pid, and waits.
-    fn parent_with_grandchild() -> (Group, u32) {
-        let script = "$p = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','60','127.0.0.1'; \
-                      Write-Output $p.Id; Start-Sleep 60";
-        let mut group = Group::spawn(
-            command("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", script])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null()),
-        )
-        .unwrap();
-        let mut line = String::new();
-        BufReader::new(group.take_stdout().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let grandchild: u32 = line.trim().parse().unwrap();
+    /// A child that starts a grandchild, writes its pid to a file, and waits.
+    fn parent_with_grandchild(name: &str) -> (Group, u32) {
+        let file = std::env::temp_dir().join(format!(
+            "limpid group {name} {}.pid",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&file);
+        let stub = stub(&format!("child={};sleep=60", file.display()));
+        let mut parent = command(&stub.program);
+        parent
+            .args(&stub.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let group = Group::spawn(&mut parent).unwrap();
+        let grandchild = limpid_testkit::read_pid(&file);
+        std::fs::remove_file(file).unwrap();
         (group, grandchild)
     }
 
     #[test]
     fn should_kill_the_children_of_a_group_when_it_is_killed() {
-        let (mut group, grandchild) = parent_with_grandchild();
+        let (mut group, grandchild) = parent_with_grandchild("killed");
         assert!(alive(grandchild));
         assert!(group.try_wait().unwrap().is_none());
         group.kill();
@@ -411,7 +388,7 @@ mod tests {
 
     #[test]
     fn should_end_the_children_of_a_group_when_it_is_dropped() {
-        let (group, grandchild) = parent_with_grandchild();
+        let (group, grandchild) = parent_with_grandchild("dropped");
         let child = group.id();
         assert!(alive(grandchild));
         drop(group);

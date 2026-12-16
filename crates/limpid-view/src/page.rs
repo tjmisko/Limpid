@@ -2387,6 +2387,8 @@ pub mod load {
 mod tests {
     use super::load::Loader;
     use super::*;
+
+    limpid_testkit::stub!();
     use crate::nav::{ActionResult, FeedbackAction, keymap::Chord};
     use crate::picker::Picked;
     use std::{cell::Cell, ops::Range};
@@ -4207,10 +4209,7 @@ mod tests {
         saved
             .save(&limpid_core::replies::sidecar_path(&current))
             .unwrap();
-        let settings = Settings::parse(&format!(
-            "[reply]\ncommand = \"cat >> '{}'\"\n",
-            delivered.display()
-        ))
+        let settings = Settings::parse(&stub_reply_settings(&format!("append={}", delivered.display())))
         .unwrap();
         let next = scratch_file("leave-next", "# Next\n");
         let page =

@@ -777,6 +777,8 @@ fn should_only_repaint_for_the_current_page_when_a_hidden_one_changes() {
 #[cfg(unix)]
 mod sending {
     use super::*;
+
+    limpid_testkit::stub!();
     use crate::{
         feedback::Feedback,
         nav::{CloseKind, FeedbackAction},
@@ -887,10 +889,7 @@ mod sending {
 
     impl Agent {
         fn settings(&self) -> Settings {
-            Settings::parse(&format!(
-                "[reply]\ncommand = \"cat >> '{}'\"\n",
-                self.fallback.display()
-            ))
+            Settings::parse(&stub_reply_settings(&format!("append={}", self.fallback.display())))
             .unwrap()
         }
 

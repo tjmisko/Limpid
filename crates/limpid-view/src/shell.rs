@@ -92,6 +92,8 @@ fn run(mut shell: Command, command: &str, dir: &Path) -> Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    limpid_testkit::stub!();
     use std::time::{Duration, Instant};
 
     fn finish(shell: &mut Shell) -> Run {
@@ -105,17 +107,17 @@ mod tests {
         panic!("the command did not finish");
     }
 
+    /// A command that runs `script` as a stub (see `limpid_testkit`). Its
+    /// stdout also carries the test harness's own lines.
     fn sh(script: &str) -> Command {
-        let mut command = Command::new("/bin/sh");
-        command.arg("-c").arg(script);
-        command
+        stub(script).command()
     }
 
     #[test]
     fn should_capture_stdout_and_stderr_when_the_command_writes_both() {
         let mut shell = Shell::default();
         shell.start_with(
-            sh("echo out; echo err >&2"),
+            sh("out=out;err=err"),
             "echo out; echo err >&2",
             Path::new("/"),
         );
@@ -131,16 +133,16 @@ mod tests {
     fn should_run_in_the_directory_it_is_given() {
         let dir = limpid_platform::files::canonical(std::env::temp_dir()).unwrap();
         let mut shell = Shell::default();
-        shell.start_with(sh("pwd -P"), "pwd -P", &dir);
+        shell.start_with(sh("cwd"), "pwd -P", &dir);
         let run = finish(&mut shell);
-        assert_eq!(run.output.trim(), dir.to_str().unwrap());
+        assert!(run.output.contains(dir.to_str().unwrap()), "{}", run.output);
     }
 
     #[test]
     fn should_report_failure_when_the_command_exits_non_zero() {
         let mut shell = Shell::default();
         shell.start_with(
-            sh("echo bad >&2; exit 3"),
+            sh("err=bad;exit=3"),
             "echo bad >&2; exit 3",
             Path::new("/"),
         );
