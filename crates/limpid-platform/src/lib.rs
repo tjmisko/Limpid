@@ -4,6 +4,7 @@
 //! next to the few helpers that are the same everywhere.
 
 pub mod clipboard;
+pub mod file_url;
 mod verbatim;
 
 #[cfg(unix)]
@@ -26,13 +27,13 @@ pub mod launch {
     pub use crate::os::launch::*;
 
     /// The program that opens a file in the desktop's default application on
-    /// `os` (as in [`std::env::consts::OS`]), or `None` where there is no
-    /// such program to run.
-    pub fn opener(os: &str) -> Option<&'static str> {
+    /// `os` (as in [`std::env::consts::OS`]). On Windows that is Explorer:
+    /// given a file, it opens it the way a double click would.
+    pub fn opener(os: &str) -> &'static str {
         match os {
-            "macos" => Some("open"),
-            "windows" => None,
-            _ => Some("xdg-open"),
+            "macos" => "open",
+            "windows" => "explorer",
+            _ => "xdg-open",
         }
     }
 }
@@ -80,10 +81,10 @@ mod tests {
 
     #[test]
     fn should_name_the_desktop_opener_for_each_os() {
-        assert_eq!(opener("linux"), Some("xdg-open"));
-        assert_eq!(opener("freebsd"), Some("xdg-open"));
-        assert_eq!(opener("macos"), Some("open"));
-        assert_eq!(opener("windows"), None);
+        assert_eq!(opener("linux"), "xdg-open");
+        assert_eq!(opener("freebsd"), "xdg-open");
+        assert_eq!(opener("macos"), "open");
+        assert_eq!(opener("windows"), "explorer");
     }
 
     #[test]

@@ -78,9 +78,7 @@ impl Opener for SpawnOpener {
 /// The opener used when `view.open_command` is unset, for `os` (as in
 /// `std::env::consts::OS`).
 fn default_template(os: &str) -> String {
-    // Where there is no opener to run (Windows, for now), keep xdg-open: the
-    // error names it, and `view.open_command` replaces it.
-    let program = limpid_platform::launch::opener(os).unwrap_or("xdg-open");
+    let program = limpid_platform::launch::opener(os);
     format!("{program} {{path}}")
 }
 
@@ -164,6 +162,11 @@ mod tests {
         let t = target("/a/b.rs", None);
         assert_eq!(expand_command(None, &t, "linux"), ["xdg-open", "/a/b.rs"]);
         assert_eq!(expand_command(None, &t, "macos"), ["open", "/a/b.rs"]);
+        let windows = target(r"C:\my dir\a b.rs", Some(3));
+        assert_eq!(
+            expand_command(None, &windows, "windows"),
+            ["explorer", r"C:\my dir\a b.rs"]
+        );
         assert_eq!(
             expand_command(Some("  "), &t, "linux"),
             ["xdg-open", "/a/b.rs"]
@@ -193,7 +196,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         // git reports the repository by its real path, and the macOS
         // temporary directory is behind a symlink.
-        let root = root.canonicalize().unwrap();
+        let root = limpid_platform::files::canonical(root).unwrap();
         let repo = root.join("repo");
         let sub = repo.join("crates/app");
         std::fs::create_dir_all(sub.join("src")).unwrap();
@@ -211,7 +214,7 @@ mod tests {
         std::fs::write(&page, markdown).unwrap();
         std::fs::write(
             page.with_extension("meta.json"),
-            format!(r#"{{"title":"T","cwd":"{}"}}"#, sub.display()),
+            serde_json::json!({"title": "T", "cwd": sub}).to_string(),
         )
         .unwrap();
         let doc = limpid_core::doc::parse(
