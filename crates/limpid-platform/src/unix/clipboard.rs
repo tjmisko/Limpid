@@ -51,6 +51,36 @@ pub(crate) fn pipe_into(mut command: Command, text: &str) -> Result<(), String> 
     Ok(())
 }
 
+// A clipboard image saved to a private file; prints its path.
+const PASTE_IMAGE: &str = r#"
+if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste >/dev/null; then
+  types=$(wl-paste --list-types) || exit 1; get() { wl-paste --no-newline --type "$1"; }
+elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null; then
+  types=$(xclip -selection clipboard -o -t TARGETS) || exit 1; get() { xclip -selection clipboard -o -t "$1"; }
+else exit 1; fi
+for pair in image/png:png image/jpeg:jpg image/webp:webp image/gif:gif image/bmp:bmp image/tiff:tiff; do
+  mime=${pair%%:*}
+  printf '%s\n' "$types" | grep -qx "$mime" || continue
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/limpid-clipboard-XXXXXX") || exit 1
+  file="$dir/screenshot.${pair##*:}"
+  (umask 077; get "$mime" > "$file") && [ -s "$file" ] && { echo "$file"; exit 0; }
+  rm -rf "$dir"; exit 1
+done
+exit 1"#;
+
+/// The clipboard's image, saved through `wl-paste` or `xclip`.
+pub(crate) fn native_paste_image() -> Result<PathBuf, String> {
+    let failed = || "could not read clipboard image".to_owned();
+    let output = super::launch::shell(PASTE_IMAGE)
+        .output()
+        .map_err(|error| error.to_string())?;
+    let path = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || path.trim().is_empty() {
+        return Err(failed());
+    }
+    Ok(PathBuf::from(path.trim()))
+}
+
 /// Unix has no clipboard API of its own; detection never picks this.
 pub(crate) fn native_copy(_text: &str) -> Result<(), String> {
     Err("no native clipboard on this platform".into())

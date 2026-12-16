@@ -20,9 +20,41 @@ pub fn user_shell(script: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// `text` as one word of a command line for [`shell`]: quoted only when
+/// `sh` would otherwise split or expand it.
+pub fn shell_word(text: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte);
+    if !text.is_empty() && text.bytes().all(plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_quote_a_word_only_when_a_shell_would_split_it() {
+        assert_eq!(
+            shell_word("/usr/local/bin/limpid-core"),
+            "/usr/local/bin/limpid-core"
+        );
+        assert_eq!(shell_word("/my tools/limpid-core"), "'/my tools/limpid-core'");
+        assert_eq!(shell_word("/it's/$HOME/a\"b"), "'/it'\\''s/$HOME/a\"b'");
+        assert_eq!(shell_word("/café/limpid-core"), "'/café/limpid-core'");
+        assert_eq!(shell_word(""), "''");
+    }
+
+    #[test]
+    fn should_reach_the_program_as_one_argument_when_the_word_is_quoted() {
+        for word in ["plain", "two words", "it's", "$HOME \"x\" `y`", ""] {
+            let output = shell(format!("printf '%s' {}", shell_word(word)))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), word);
+        }
+    }
 
     /// Through `ps`, which Linux and macOS both have; there is no /proc on macOS.
     fn process_group_of(pid: u32) -> u32 {

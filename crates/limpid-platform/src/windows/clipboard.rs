@@ -1,17 +1,82 @@
 use std::{
     io,
+    path::PathBuf,
     process::Command,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::System::{
     DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
-        OpenClipboard, SetClipboardData,
+        OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     },
-    Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+    Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
 };
 
 const CF_UNICODETEXT: u32 = 13;
+/// A device-independent bitmap: what a screenshot or a copied picture is.
+const CF_DIB: u32 = 8;
+
+/// The clipboard's image in a new file under a new folder in `%TEMP%`,
+/// which is inside the user's profile. Programs that copy a picture as PNG
+/// name that format "PNG"; every picture is also there as a bitmap, saved
+/// as a `.bmp`.
+pub(crate) fn native_paste_image() -> Result<PathBuf, String> {
+    let (extension, bytes) = clipboard_image()?;
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "limpid-clipboard-{}-{unique:08x}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let file = dir.join(format!("screenshot.{extension}"));
+    if let Err(error) = std::fs::write(&file, bytes) {
+        let _ = std::fs::remove_dir(&dir);
+        return Err(format!("{}: {error}", file.display()));
+    }
+    Ok(file)
+}
+
+/// The image on the clipboard: its file extension and the file's bytes.
+fn clipboard_image() -> Result<(&'static str, Vec<u8>), String> {
+    let none = || "could not read clipboard image".to_owned();
+    let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
+    // SAFETY: the name is NUL-terminated.
+    let png = unsafe { RegisterClipboardFormatW(png_name.as_ptr()) };
+    let _clipboard = Clipboard::open()?;
+    if png != 0
+        && let Some(bytes) = clipboard_bytes(png).filter(|bytes| !bytes.is_empty())
+    {
+        return Ok(("png", bytes));
+    }
+    let dib = clipboard_bytes(CF_DIB).ok_or_else(none)?;
+    let bmp = crate::clipboard::bmp_from_dib(&dib).ok_or_else(none)?;
+    Ok(("bmp", bmp))
+}
+
+/// A copy of what the open clipboard holds in `format`, if anything.
+fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
+    // SAFETY: the clipboard is open (the caller holds a `Clipboard`). The
+    // handle belongs to the clipboard: it is locked only to copy its bytes.
+    unsafe {
+        if IsClipboardFormatAvailable(format) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(format);
+        if handle.is_null() {
+            return None;
+        }
+        let pointer = GlobalLock(handle);
+        if pointer.is_null() {
+            return None;
+        }
+        let size = GlobalSize(handle);
+        let bytes = std::slice::from_raw_parts(pointer.cast::<u8>(), size).to_vec();
+        GlobalUnlock(handle);
+        Some(bytes)
+    }
+}
 
 pub(crate) fn native_copy(text: &str) -> Result<(), String> {
     let mut text: Vec<u16> = text.encode_utf16().collect();

@@ -10,8 +10,6 @@ use std::{
     time::Duration,
 };
 
-// Claude Code's settings are found and written the Unix way.
-#[cfg(unix)]
 mod setup;
 
 fn main() {
@@ -151,7 +149,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         #[cfg(unix)]
         Some("--bridge-relay") if arguments.len() == 1 => return bridge_relay(),
         // `limpid setup AGENT`; a file named `setup` opens as `limpid ./setup`.
-        #[cfg(unix)]
         Some("setup") => {
             if !setup::run(arguments.into_iter().skip(1))? {
                 std::process::exit(1);

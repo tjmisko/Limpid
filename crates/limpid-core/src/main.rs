@@ -76,30 +76,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-// A clipboard image saved to a private file; prints its path.
-const PASTE_IMAGE: &str = r#"
-if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste >/dev/null; then
-  types=$(wl-paste --list-types) || exit 1; get() { wl-paste --no-newline --type "$1"; }
-elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null; then
-  types=$(xclip -selection clipboard -o -t TARGETS) || exit 1; get() { xclip -selection clipboard -o -t "$1"; }
-else exit 1; fi
-for pair in image/png:png image/jpeg:jpg image/webp:webp image/gif:gif image/bmp:bmp image/tiff:tiff; do
-  mime=${pair%%:*}
-  printf '%s\n' "$types" | grep -qx "$mime" || continue
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/limpid-clipboard-XXXXXX") || exit 1
-  file="$dir/screenshot.${pair##*:}"
-  (umask 077; get "$mime" > "$file") && [ -s "$file" ] && { echo "$file"; exit 0; }
-  rm -rf "$dir"; exit 1
-done
-exit 1"#;
-
+/// Save the clipboard's image to a private file and print its path.
 fn clipboard_image() -> Result<(), Box<dyn Error>> {
-    let output = limpid_platform::shell(PASTE_IMAGE).output()?;
-    let path = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || path.trim().is_empty() {
-        return Err("could not read clipboard image".into());
-    }
-    println!("{}", path.trim());
+    let path = limpid_platform::clipboard::paste_image()?;
+    println!("{}", path.display());
     Ok(())
 }
 

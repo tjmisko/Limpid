@@ -35,6 +35,18 @@ pub fn user_shell(script: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// `text` as one word of a command line for [`shell`]: in double quotes
+/// when `cmd` would otherwise split it or read an operator in it. A file
+/// name cannot hold a double quote, so there is none to escape; a `%` is
+/// left as it is and `cmd` may expand a variable there.
+pub fn shell_word(text: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_@+=:,./\\-".contains(&byte);
+    if !text.is_empty() && text.bytes().all(plain) {
+        return text.to_owned();
+    }
+    format!("\"{text}\"")
+}
+
 fn cmd_script(command: &mut Command, script: &OsStr) {
     let mut line = OsString::from("/S /C \"");
     line.push(script);
@@ -49,6 +61,21 @@ mod tests {
 
     fn text(bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).trim().to_owned()
+    }
+
+    #[test]
+    fn should_quote_a_word_only_when_cmd_would_split_it() {
+        assert_eq!(
+            shell_word(r"C:\Users\me\.local\bin\limpid-core.exe"),
+            r"C:\Users\me\.local\bin\limpid-core.exe"
+        );
+        assert_eq!(
+            shell_word(r"C:\my tools\limpid-core.exe"),
+            r#""C:\my tools\limpid-core.exe""#
+        );
+        assert_eq!(shell_word(r"C:\a&b\x.exe"), r#""C:\a&b\x.exe""#);
+        assert_eq!(shell_word(r"C:\Zoë\x.exe"), r#""C:\Zoë\x.exe""#);
+        assert_eq!(shell_word(""), "\"\"");
     }
 
     #[test]
