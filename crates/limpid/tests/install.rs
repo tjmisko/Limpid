@@ -1,4 +1,6 @@
 //! `install.sh --dry-run` shows what each mode would do without doing it.
+//! Unix only: Windows installs with `install.ps1`, which `install_ps1.rs` tests.
+#![cfg(unix)]
 
 use std::{path::PathBuf, process::Command};
 
