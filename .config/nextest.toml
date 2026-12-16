@@ -1,6 +1,6 @@
 # Triage profile for the Windows port: a hung test is killed, not waited for.
 [profile.default]
-slow-timeout = { period = "60s", terminate-after = 4 }
+slow-timeout = { period = "60s", terminate-after = 2 }
 fail-fast = false
 failure-output = "final"
 status-level = "fail"
