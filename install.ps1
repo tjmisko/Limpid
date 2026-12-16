@@ -20,7 +20,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$bin = Join-Path $Prefix 'bin'
+# Path.Combine, not Join-Path: Join-Path fails on a drive that is not there yet.
+$bin = [System.IO.Path]::Combine($Prefix, 'bin')
 
 # Run a program, or print it on a dry run. A failing program stops the install.
 function Invoke-Step {
@@ -76,11 +77,11 @@ if (-not $NoPath) {
 
 # Grammars need a C compiler; without one, code is shown without colours.
 if ($DryRun) {
-    Invoke-Step (Join-Path $bin 'limpid-core.exe') @('grammars', 'sync')
+    Invoke-Step ([System.IO.Path]::Combine($bin, 'limpid-core.exe')) @('grammars', 'sync')
     Write-Output 'Dry run: nothing was installed'
     exit 0
 }
-& (Join-Path $bin 'limpid-core.exe') grammars sync
+& ([System.IO.Path]::Combine($bin, 'limpid-core.exe')) grammars sync
 if ($LASTEXITCODE -ne 0) {
     Write-Warning 'install: could not build the syntax grammars; code blocks stay uncoloured. Run "limpid-core grammars sync" again once a C compiler is installed.'
 }
