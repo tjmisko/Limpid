@@ -154,6 +154,30 @@ impl Drop for Event {
     }
 }
 
+/// Wait for `event` for `timeout_ms` (0: without limit). The system's
+/// clock ticks in steps of about 15 ms, so one wait can end a little early;
+/// this waits again for what is left.
+fn wait_for(event: &Event, timeout_ms: u32) -> u32 {
+    if timeout_ms == 0 {
+        // SAFETY: the event is open.
+        return unsafe { WaitForSingleObject(event.0, INFINITE) };
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(u64::from(timeout_ms));
+    let mut wait = timeout_ms;
+    loop {
+        // SAFETY: the event is open.
+        let waited = unsafe { WaitForSingleObject(event.0, wait) };
+        if waited != WAIT_TIMEOUT {
+            return waited;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return waited;
+        }
+        wait = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
+    }
+}
+
 /// Run one overlapped read or write on `handle` and wait for it, for at
 /// most `timeout_ms` (0: without limit). `start` begins the operation with
 /// the `OVERLAPPED` it is given. Returns the bytes moved. The operation has
@@ -173,9 +197,7 @@ fn overlapped(
             return Err(error);
         }
     }
-    let wait = if timeout_ms == 0 { INFINITE } else { timeout_ms };
-    // SAFETY: the event is open.
-    let waited = unsafe { WaitForSingleObject(event.0, wait) };
+    let waited = wait_for(&event, timeout_ms);
     let timed_out = waited == WAIT_TIMEOUT;
     if !timed_out && waited != WAIT_OBJECT_0 {
         let error = io::Error::last_os_error();
