@@ -1,1 +1,6 @@
 vendor/*.min.js -diff -text
+
+# Test data is compared byte for byte, so it keeps the line endings it was
+# committed with on every OS (no CRLF on a Windows checkout).
+crates/*/tests/golden/** -text
+crates/*/tests/fixtures/** -text
