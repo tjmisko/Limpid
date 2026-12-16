@@ -48,13 +48,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build -p limpid-core -p limpid -p limpid-view
-        # Only the named-pipe listener's tests run here. With the whole suite,
-        # 54 tests fail and 3 hang on Windows (they assume sh, Unix paths or
-        # file modes); see issue #10. Until someone
-        # with a Windows machine sorts them, this job proves that Windows
-        # builds and that the listener works.
-      - run: cargo test -p limpid-core --test listen_pipe
+      - run: cargo build --workspace
+        # The whole suite, every failure reported; a hung test ends the job
+        # at the timeout instead of at GitHub's six hours.
+      - run: cargo test --workspace --no-fail-fast
+        timeout-minutes: 30
 
   # Type-check the whole workspace for Windows from Linux; warnings fail.
   windows-check:
