@@ -17,7 +17,7 @@ mod windows;
 use windows as os;
 
 pub use clipboard::{copy as copy_to_clipboard, paste as read_clipboard};
-pub use os::{dirs, files, ipc};
+pub use os::{dirs, files, fonts, ipc};
 pub use os::{files::create_private, launch::detached, launch::shell};
 
 /// Starting programs that outlive the call: detached viewers, shells, the

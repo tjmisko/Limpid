@@ -3,6 +3,7 @@
 pub(crate) mod clipboard;
 pub mod dirs;
 pub mod files;
+pub mod fonts;
 pub mod ipc;
 pub mod launch;
 pub mod process;

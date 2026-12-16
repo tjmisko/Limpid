@@ -17,9 +17,19 @@ impl Fonts {
         #[cfg(any(test, feature = "bundled-fonts"))]
         return Self::bundled();
         #[cfg(not(any(test, feature = "bundled-fonts")))]
-        Self {
-            system: FontSystem::new(),
-            cache: SwashCache::new(),
+        {
+            let mut system = FontSystem::new();
+            let database = system.db_mut();
+            if let Some(family) = first_installed(database, limpid_platform::fonts::SANS_SERIF) {
+                database.set_sans_serif_family(family);
+            }
+            if let Some(family) = first_installed(database, limpid_platform::fonts::MONOSPACE) {
+                database.set_monospace_family(family);
+            }
+            Self {
+                system,
+                cache: SwashCache::new(),
+            }
         }
     }
 
@@ -48,6 +58,21 @@ impl Fonts {
             cache: SwashCache::new(),
         }
     }
+}
+
+/// The first of `families` the database has a face for.
+#[cfg_attr(feature = "bundled-fonts", allow(dead_code))]
+fn first_installed<'a>(
+    database: &cosmic_text::fontdb::Database,
+    families: &[&'a str],
+) -> Option<&'a str> {
+    families.iter().copied().find(|family| {
+        let query = cosmic_text::fontdb::Query {
+            families: &[Family::Name(family)],
+            ..Default::default()
+        };
+        database.query(&query).is_some()
+    })
 }
 
 impl Default for Fonts {
@@ -267,6 +292,19 @@ mod tests {
         block.set_text(fonts, text, TextStyle::sans(INK), &Families::default());
         block.set_width(fonts, width);
         block
+    }
+
+    #[test]
+    fn should_pick_the_first_installed_family_when_some_are_missing() {
+        let fonts = Fonts::bundled();
+        let database = fonts.system.db();
+        assert_eq!(
+            first_installed(database, &["Cascadia Mono", "DejaVu Sans Mono", "DejaVu Sans"]),
+            Some("DejaVu Sans Mono")
+        );
+        assert_eq!(first_installed(database, &["Segoe UI", "Consolas"]), None);
+        assert_eq!(first_installed(database, &[]), None);
+        assert_eq!(first_installed(database, &[""]), None);
     }
 
     #[test]
