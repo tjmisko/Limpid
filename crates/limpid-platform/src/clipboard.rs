@@ -211,7 +211,11 @@ pub fn bmp_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
     };
     // With the 40-byte header, BI_BITFIELDS (3) puts three colour masks
     // after it; the longer headers hold the masks themselves.
-    let masks = if header == 40 && compression == 3 { 12 } else { 0 };
+    let masks = if header == 40 && compression == 3 {
+        12
+    } else {
+        0
+    };
     let pixels = 14u32
         .checked_add(header)?
         .checked_add(masks)?

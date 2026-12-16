@@ -1,5 +1,5 @@
-use limpid_shared::transport::{Handoff, Scheme, view_socket_path};
 use limpid_platform::ipc;
+use limpid_shared::transport::{Handoff, Scheme, view_socket_path};
 use std::{
     fs,
     io::{Read, Write},
@@ -49,12 +49,11 @@ fn listening(socket: &Path) -> bool {
 
 #[test]
 fn markdown_open_hands_the_file_to_the_view() {
-    let directory = socket_root()
-        .join(format!(
-            "limpid-front-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+    let directory = socket_root().join(format!(
+        "limpid-front-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     fs::create_dir_all(&directory).unwrap();
     let source = directory.join("notes.md");
     fs::write(
@@ -79,10 +78,16 @@ fn markdown_open_hands_the_file_to_the_view() {
     );
     let request = receiver.join().unwrap().expect("no handoff received");
     assert_eq!(request.theme, Scheme::Light);
-    assert_eq!(request.source, Some(limpid_platform::files::canonical(&source).unwrap()));
+    assert_eq!(
+        request.source,
+        Some(limpid_platform::files::canonical(&source).unwrap())
+    );
     assert!(request.source_hash.is_some());
     assert!(request.source_backed);
-    assert_eq!(request.path, limpid_platform::files::canonical(&source).unwrap());
+    assert_eq!(
+        request.path,
+        limpid_platform::files::canonical(&source).unwrap()
+    );
     assert_eq!(
         request.source_hash.as_deref(),
         Some(limpid_shared::replies::source_hash(&fs::read(&source).unwrap()).as_str())
@@ -117,7 +122,7 @@ fn should_hand_the_first_file_and_the_whole_argument_list_when_given_several() {
         String::from_utf8_lossy(&output.stderr)
     );
     let request = receiver.join().unwrap().expect("no handoff received");
-    let canonical = |name: &str| limpid_platform::files::canonical(&directory.join(name)).unwrap();
+    let canonical = |name: &str| limpid_platform::files::canonical(directory.join(name)).unwrap();
     assert_eq!(request.path, canonical("a.md"), "the first opens");
     assert_eq!(request.args, names.map(canonical).to_vec());
     fs::remove_dir_all(directory).unwrap();
@@ -249,12 +254,11 @@ fn should_refuse_out_as_an_unknown_option_when_it_is_given() {
 
 #[test]
 fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
-    let directory = socket_root()
-        .join(format!(
-            "limpid-agent-route-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+    let directory = socket_root().join(format!(
+        "limpid-agent-route-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     fs::create_dir_all(&directory).unwrap();
     let page = directory.join("claude-abc.md");
     fs::write(&page, "# Answer\n").unwrap();
@@ -280,7 +284,7 @@ fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
     let request = receiver.join().unwrap().expect("no handoff received");
     assert_eq!(
         request.path,
-        limpid_platform::files::canonical(&directory.join("claude-abc.md")).unwrap()
+        limpid_platform::files::canonical(directory.join("claude-abc.md")).unwrap()
     );
     assert_eq!(request.source, None, "replies go to the page's sidecar");
     assert!(request.source_backed);
@@ -289,12 +293,11 @@ fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
 
 #[test]
 fn standard_input_opens_as_cached_markdown_in_the_view() {
-    let directory = socket_root()
-        .join(format!(
-            "limpid-stdin-route-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+    let directory = socket_root().join(format!(
+        "limpid-stdin-route-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     fs::create_dir_all(&directory).unwrap();
     let receiver = receive_view_handoff(&directory, Scheme::Dark);
     let mut child = Command::new(env!("CARGO_BIN_EXE_limpid"))
@@ -376,8 +379,7 @@ fn should_refuse_plain_html_when_it_is_one_of_several_targets() {
 fn should_ignore_a_leftover_viewer_variable_when_opening_markdown() {
     // Under /tmp: a socket path has to fit in SUN_LEN, and macOS's own
     // temporary directory is too deep for that.
-    let directory = socket_root()
-        .join(format!("limpid-leftover-viewer-{}", std::process::id()));
+    let directory = socket_root().join(format!("limpid-leftover-viewer-{}", std::process::id()));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).unwrap();
     let source = directory.join("a.md");
@@ -398,14 +400,16 @@ fn should_ignore_a_leftover_viewer_variable_when_opening_markdown() {
         String::from_utf8_lossy(&output.stderr)
     );
     let request = receiver.join().unwrap().expect("no handoff received");
-    assert_eq!(request.path, limpid_platform::files::canonical(&source).unwrap());
+    assert_eq!(
+        request.path,
+        limpid_platform::files::canonical(&source).unwrap()
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn missing_markdown_fails_fast() {
-    let directory = socket_root()
-        .join(format!("limpid-missing-{}", std::process::id()));
+    let directory = socket_root().join(format!("limpid-missing-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_limpid"))
         .arg(directory.join("nope.md"))
@@ -467,8 +471,7 @@ fn opening_markdown_starts_the_view_and_its_socket_when_a_display_exists() {
     if !display_available() || sibling_view().is_none() {
         return;
     }
-    let runtime = socket_root()
-        .join(format!("limpid-e2e-{}", std::process::id()));
+    let runtime = socket_root().join(format!("limpid-e2e-{}", std::process::id()));
     let _ = fs::remove_dir_all(&runtime);
     fs::create_dir_all(&runtime).unwrap();
     // The Wayland socket lives in the runtime directory the test replaces.
@@ -518,8 +521,7 @@ fn opening_markdown_starts_the_view_and_its_socket_when_a_display_exists() {
 
 #[test]
 fn should_prune_old_stdin_pages_when_more_than_fifty_exist() {
-    let directory = socket_root()
-        .join(format!("limpid-stdin-prune-{}", std::process::id()));
+    let directory = socket_root().join(format!("limpid-stdin-prune-{}", std::process::id()));
     let cache = directory.join("limpid");
     fs::create_dir_all(&cache).unwrap();
     for index in 0..60 {

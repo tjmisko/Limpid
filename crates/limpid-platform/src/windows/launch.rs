@@ -111,11 +111,7 @@ mod tests {
         let output = shell(format!("\"{}\" twice", script.display()))
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            text(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(text(&output.stdout), "ran twice");
         std::fs::remove_dir_all(dir).unwrap();
     }

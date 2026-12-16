@@ -142,10 +142,7 @@ pub fn shell_quote(word: &str) -> String {
 /// cannot be escaped, so neither is allowed.
 #[cfg(windows)]
 pub fn shell_quote(word: &str) -> String {
-    assert!(
-        !word.contains(['"', '%']),
-        "cannot quote {word:?} for cmd"
-    );
+    assert!(!word.contains(['"', '%']), "cannot quote {word:?} for cmd");
     format!("\"{word}\"")
 }
 
@@ -306,6 +303,9 @@ fn run(script: &str, rest: &[OsString]) -> i32 {
                 file.write_all(&input).unwrap();
             }
             "pid" => std::fs::write(value, std::process::id().to_string()).unwrap(),
+            // Both leave their child running on purpose: the test is about
+            // what happens to a process that outlives the stub.
+            #[allow(clippy::zombie_processes)]
             "child" => {
                 let child = again("sleep=30")
                     .stdin(Stdio::null())
@@ -315,6 +315,7 @@ fn run(script: &str, rest: &[OsString]) -> i32 {
                     .unwrap();
                 std::fs::write(value, child.id().to_string()).unwrap();
             }
+            #[allow(clippy::zombie_processes)]
             "linger" => {
                 // Inherits stdout and stderr, as `sleep 5 &` does in a shell.
                 again(&format!("sleep={value}"))
@@ -371,10 +372,8 @@ mod tests {
     stub!();
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "limpid testkit {name} {}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("limpid testkit {name} {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -416,7 +415,12 @@ mod tests {
                 .stdin(Stdio::piped())
                 .spawn()
                 .unwrap();
-            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
             assert!(child.wait().unwrap().success());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
         }
@@ -427,8 +431,11 @@ mod tests {
     fn should_run_through_the_platform_shell_when_quoted_as_one_line() {
         let dir = scratch("shell line");
         let file = dir.join("seen env.txt");
-        let line = stub(&format!("env={}|LIMPID_TESTKIT_A|LIMPID_TESTKIT_MISSING", file.display()))
-            .shell_line();
+        let line = stub(&format!(
+            "env={}|LIMPID_TESTKIT_A|LIMPID_TESTKIT_MISSING",
+            file.display()
+        ))
+        .shell_line();
         #[cfg(unix)]
         let mut shell = {
             let mut shell = Command::new("sh");

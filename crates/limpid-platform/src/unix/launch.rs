@@ -40,7 +40,10 @@ mod tests {
             shell_word("/usr/local/bin/limpid-core"),
             "/usr/local/bin/limpid-core"
         );
-        assert_eq!(shell_word("/my tools/limpid-core"), "'/my tools/limpid-core'");
+        assert_eq!(
+            shell_word("/my tools/limpid-core"),
+            "'/my tools/limpid-core'"
+        );
         assert_eq!(shell_word("/it's/$HOME/a\"b"), "'/it'\\''s/$HOME/a\"b'");
         assert_eq!(shell_word("/café/limpid-core"), "'/café/limpid-core'");
         assert_eq!(shell_word(""), "''");
