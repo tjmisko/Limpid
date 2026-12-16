@@ -35,8 +35,7 @@ fn rust_installed() -> bool {
     paths()
         .data_dir()
         .map(|dir| {
-            limpid_core::grammars::grammar_dir(&dir)
-                .join("rust.so")
+            limpid_core::grammars::library_path(&limpid_core::grammars::grammar_dir(&dir), "rust")
                 .is_file()
         })
         .unwrap_or(false)

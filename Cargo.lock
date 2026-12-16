@@ -1259,6 +1259,7 @@ dependencies = [
 name = "limpid-platform"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "interprocess",
  "libc",
  "limpid-testkit",

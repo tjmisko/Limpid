@@ -28,7 +28,7 @@ use windows_sys::Win32::{
     },
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A command for a child whose stdio is piped or null. On Windows it gets
 /// no console window: the viewer is a GUI-subsystem program, so each console

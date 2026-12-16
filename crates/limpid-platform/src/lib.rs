@@ -5,6 +5,7 @@
 
 pub mod clipboard;
 pub mod file_url;
+pub mod library;
 mod verbatim;
 
 #[cfg(unix)]
