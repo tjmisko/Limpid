@@ -220,7 +220,8 @@ mod tests {
     fn should_make_a_relative_path_absolute_when_labelling() {
         let label = label("sub/a.md", None);
         assert!(Path::new(&label.dir).is_absolute(), "{}", label.dir);
-        assert!(label.dir.ends_with(&native("/sub/")), "{}", label.dir);
+        let tail = "/sub/".replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert!(label.dir.ends_with(&tail), "{}", label.dir);
         assert_eq!(label.name, "a.md");
     }
 

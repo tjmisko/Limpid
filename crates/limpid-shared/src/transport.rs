@@ -473,7 +473,8 @@ mod tests {
         assert!(send_feedback(&socket, &signal).unwrap());
         assert!(!send_feedback(&socket, &signal).unwrap());
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 
@@ -500,7 +501,8 @@ mod tests {
         });
         assert!(send_feedback(&socket, &signal).is_err());
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 
@@ -540,7 +542,8 @@ mod tests {
         drop(receiver);
         send(&socket, &request).unwrap();
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 }

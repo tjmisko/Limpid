@@ -2594,7 +2594,11 @@ fn should_copy_saved_feedback_led_by_a_link_to_the_original_file_when_copying() 
         assert!(matches!(result, ActionResult::Done(_)), "{result:?}");
         assert!(!h.fb.has_unsaved(), "copy saves pending feedback first");
         let copied = h.clipboard.borrow().text.clone();
-        let link = format!("[{}](file://{})\n\n", h.page.display(), h.page.display());
+        let link = format!(
+            "[{}]({})\n\n",
+            h.page.display(),
+            limpid_platform::file_url::from_path(&h.page)
+        );
         assert!(copied.starts_with(&link), "{copied}");
         assert!(copied.contains("q1: SQLite"), "{copied}");
         assert!(copied.contains("Please expand this. λ"), "{copied}");

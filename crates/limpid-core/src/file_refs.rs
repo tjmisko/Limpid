@@ -1056,7 +1056,10 @@ mod tests {
         let path = |href: &str| link_candidate_in(href, 0, true).map(|found| found.path);
         assert_eq!(path("C:/x/y.md"), Some("C:/x/y.md".into()));
         assert_eq!(path(r"C:\x\y.md"), Some(r"C:\x\y.md".into()));
-        assert_eq!(path("file:///C:/x/my%20notes.md"), Some("C:/x/my notes.md".into()));
+        assert_eq!(
+            path("file:///C:/x/my%20notes.md"),
+            Some("C:/x/my notes.md".into())
+        );
         assert_eq!(path("file://localhost/C:/x/y.md"), Some("C:/x/y.md".into()));
         assert_eq!(
             path("file://server/share/y.md"),
@@ -1279,7 +1282,10 @@ mod tests {
         let fs = FakeFs::default().file("/home/me/x.md");
         let found = resolve("`~/x.md`", &bases(&["/w"], None), &fs);
         assert_eq!(found[0].path, Path::new("/home/me/x.md"));
-        assert_eq!(found[0].label, "~/x.md");
+        assert_eq!(
+            found[0].label,
+            format!("~{}x.md", std::path::MAIN_SEPARATOR)
+        );
         let nohome = Bases::default();
         assert!(resolve("`~/x.md`", &nohome, &fs).is_empty());
     }

@@ -4209,7 +4209,10 @@ mod tests {
         saved
             .save(&limpid_core::replies::sidecar_path(&current))
             .unwrap();
-        let settings = Settings::parse(&stub_reply_settings(&format!("append={}", delivered.display())))
+        let settings = Settings::parse(&stub_reply_settings(&format!(
+            "append={}",
+            delivered.display()
+        )))
         .unwrap();
         let next = scratch_file("leave-next", "# Next\n");
         let page =
@@ -4362,10 +4365,7 @@ mod tests {
         );
         page.overlay.finish_with(Picked::Row(1));
         page.poll_overlay();
-        let system_opener = match goto_file::current_os() {
-            "macos" => "open",
-            _ => "xdg-open",
-        };
+        let system_opener = limpid_platform::launch::opener(goto_file::current_os());
         assert_eq!(*opener.0.borrow(), vec![vec![system_opener, "/x/b.rs"]]);
         assert!(page.take_requests().is_empty(), "the window is not asked");
     }
