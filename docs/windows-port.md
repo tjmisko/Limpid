@@ -167,18 +167,14 @@ nothing yet on Windows.
 
 ### Production code
 
-| Where | What | Why it stays | Unit |
-|---|---|---|---|
-| `limpid-bridge` (whole crate, `#![cfg(unix)]`; `Cargo.toml` `cfg(unix)` deps) | SSH bridge: hub, relay, push, import over raw `UnixListener`/`UnixStream`, `getpwuid_r`, `SO_PEERCRED`, `FD_CLOEXEC` | Needs the desktop half redesigned for Windows, not moved: see the decision below | G |
-| `limpid-bridge/src/bridge.rs` `listener_pid` (`cfg(target_os = "linux")` and its `not` twin) | peer pid through `SO_PEERCRED` | Part of the bridge | G |
-| `limpid/src/main.rs` `bridge`, `recover`, `bridge_relay`, `open_through_bridge`, the `recover`/`bridge`/`--bridge-relay` arms in `run`, the route check in the open path, `bridged()`; `limpid/Cargo.toml` `cfg(unix)` limpid-bridge | CLI entry points into the bridge | Gated on the bridge crate existing | G |
-| `limpid-view/src/feedback/remote.rs` (`cfg(unix)` re-export, `cfg(not(unix))` stub); `limpid-view/Cargo.toml` `cfg(unix)` limpid-bridge | push of saved feedback to the remote | Gated on the bridge crate | G |
-| `limpid-view/src/lib.rs` `mod events`, `window.rs` `App::events`/`with_events`/`sync_events` and its call sites, `main.rs` `with_events` | lifecycle events over Unix datagrams (`UnixDatagram`) | Needs a Windows transport, not a move | K |
-| `limpid-view/src/window.rs` `with_class` (`cfg(all(unix, not(target_vendor = "apple")))` and its twin) | Wayland app id and X11 class | Built on winit's platform extension traits; moving it would make the platform crate (which limpid-core links) depend on winit. It is already a no-op off Linux/BSD | none |
-| `limpid-view/src/main.rs` `#![cfg_attr(windows, windows_subsystem = "windows")]` | GUI subsystem for the viewer | A crate attribute of the binary; cannot live elsewhere | none |
-| `limpid-host` (`Cargo.toml` `cfg(target_os = "linux")` GTK/WebKitGTK deps) | the HTML window | Linux-only by design until a WebView2 host exists | L |
-| `limpid-core/src/main.rs` `PASTE_IMAGE` | clipboard image paste as a `sh` script over `wl-paste`/`xclip` | Not a cfg, but Unix-only: on Windows `launch::shell` hands the script to `cmd` and it fails | E |
-| `limpid-core/src/grammars.rs` | grammars built with `cc`/`c++` into `.so` | Not a cfg, but Unix-only | F |
+| Where | What | Why it stays |
+|---|---|---|
+| `limpid-bridge` `bridge_relay`, `bridge_save`, `bridge_submit` (`cfg(unix)` in `lib.rs`), and their entry points in `limpid/src/main.rs` (`bridge_relay`, `open_through_bridge`, `--bridge-relay`, the route check in the open path) | the half of the SSH bridge that runs on the remote host | The remote is a Linux or macOS login; a Windows remote is out of scope |
+| `limpid-bridge/src/conn.rs` | Unix sockets on Unix; loopback TCP and named pipes on Windows | The bridge's own transport seam; the OS calls it needs (connection owner, pipes) are in `limpid_platform::{net, ipc}` |
+| `limpid-bridge/src/bridge_serve.rs` | systemd socket activation and `bind_fresh` on Unix; a TCP hub on Windows | Each OS's way of starting the hub |
+| `limpid-bridge/src/bridge.rs` `listener_pid` (`cfg(target_os = "linux")`) | peer pid through `SO_PEERCRED` | Linux only, used by the remote half |
+| `limpid-view/src/window.rs` `with_class` (`cfg(all(unix, not(target_vendor = "apple")))` and its twin) | Wayland app id and X11 class | Built on winit's platform extension traits; moving it would make the platform crate (which limpid-core links) depend on winit. A no-op off Linux/BSD |
+| `limpid-view/src/main.rs` `#![cfg_attr(windows, windows_subsystem = "windows")]` | GUI subsystem for the viewer | A crate attribute of the binary; cannot live elsewhere |
 
 ### Tests
 
@@ -201,42 +197,8 @@ nothing yet on Windows.
   `limpid-core/Cargo.toml` `cfg(unix)` dev-dependency on limpid-bridge. Unit J
   (bridge tests with G).
 
-## Later units
+## Known Windows behaviour gaps
 
-| Unit | Scope |
-|---|---|
-| A | Named pipes: read/write timeouts and busy-pipe retries in `ipc`; squatting protection (`FILE_FLAG_FIRST_PIPE_INSTANCE`, check the server's owner) |
-| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end) |
-| C | Canonical paths and exe siblings sweep (done in this branch) |
-| D | Windows paths in `gf` (`file_refs.rs`) |
-| E | Clipboard images (`CF_DIB`/PNG) instead of the `PASTE_IMAGE` shell script |
-| F | Tree-sitter grammars: a Windows compiler and `.dll` |
-| G | SSH bridge desktop half over loopback TCP |
-| H | Fonts |
-| I | Packaging: `install.ps1`, a zip with the binaries side by side |
-| J | Porting the Unix-only tests |
-| K | Lifecycle events over a named pipe instead of Unix datagrams |
-| L | A WebView2 host for HTML pages |
-
-## Known Windows behaviour gaps (found by reading)
-
-- `ipc::set_read_timeout` and `ipc::set_write_timeout` are no-ops on
-  Windows, so a peer that stops reading or writing can block a viewer or
-  limpid-core thread forever. (A)
-- `ipc::connect` uses `ConnectWaitMode::Timeout(Duration::ZERO)`: when every
-  pipe instance is busy (`ERROR_PIPE_BUSY`, a listener between `accept`s) the
-  connect fails instead of waiting, so a second `limpid` started at the same
-  moment can report the viewer as missing or start another. (A)
-- `ipc::bind` does not ask for the first instance of the pipe name, and
-  `accept` has no peer check (the Unix side checks the peer's euid; Windows
-  relies on the DACL). A process of another user that creates the name first
-  would receive this user's handoffs. (A)
-- `process::Group::kill` kills only the helper itself; a WebKit or LaTeX
-  grandchild outlives a timeout. (B)
-- `process::on_shutdown` registers nothing: closing the console or logging
-  off does not save open pages first. (B)
-- The default `gf` opener is still `xdg-open` on Windows (no `opener`);
-  `view.open_command` works around it. (B)
 - `gf` runs `view.open_command` with a plain `Command` and null stdio, so
   that a console program is not hidden. On Windows it gets a console window
   but no stdin: an interactive program such as nvim needs a wrapper that opens
@@ -245,13 +207,61 @@ nothing yet on Windows.
   a plain `Command` that inherits stdout and stderr. If `limpid-core` runs
   without a console (started by `helpers::spawn`) that child opens a console
   window. It was left alone because its errors should stay visible.
-- `file_refs.rs` rejects Windows-style paths (`is_windows_path`: any `\` or a
-  drive letter), so `gf` finds nothing on `C:\...` or `src\main.rs`. (D)
-- Clipboard image paste runs a `sh` script through `cmd` and fails. (E)
-- Grammar installs need `cc` and produce `.so`. (F)
-- Fixed in W1: the helper lookup appended no `.exe`, so `limpid-core` and
-  `limpid-host` next to an unzipped `limpid-view.exe` were not found unless
-  on `PATH`. `exe_sibling` adds `EXE_SUFFIX`.
+- Mermaid and HTML pages have no web host (unit L).
+- The release workflow still cross-builds the Windows zip with MinGW
+  (`scripts/dist-windows`); CI checks that an MSVC release build works.
+
+## Units
+
+Status on 2026-12-16. "CI" is the hosted `windows-latest` job in
+`.github/workflows/rust.yml`, which runs the whole workspace's tests.
+
+| Unit | Scope | Status |
+|---|---|---|
+| A | Named pipes: read/write timeouts and busy-pipe retries in `ipc`; squatting protection (`FILE_FLAG_FIRST_PIPE_INSTANCE`, check the server's owner) | Done. A wait the system clock ends early now waits out the rest |
+| B | Process hygiene: Job Objects for `process::Group`, `on_shutdown` (console control and session end) | Done. Also: `launch::detached` clears the inherit flag on this process's standard handles, so a viewer no longer holds the pipe of a caller reading `limpid`'s output |
+| C | Canonical paths and exe siblings sweep | Done |
+| D | Windows paths in `gf` (`file_refs.rs`) | Done |
+| E | Clipboard images (`CF_DIB`/PNG) instead of the `PASTE_IMAGE` shell script | Done: `clipboard::paste_image`; PNG when a program offers it, else the bitmap as `.bmp`. Not tried with a real clipboard |
+| F | Tree-sitter grammars: a Windows compiler and `.dll` | Done: `library::compile` uses the newest Visual Studio's `cl.exe` (found as Cargo's `cc` finds it) or `clang` on `PATH`; grammars are `<name>.dll`. The unit tests build C and C++ libraries with it in CI; `grammars sync` not run end to end on Windows |
+| G | SSH bridge desktop half over loopback TCP | Done in code: hub on `127.0.0.1:47213` (`LIMPID_BRIDGE_PORT`), each connection's owning process checked against this user; the save socket is a named pipe; the remote half stays Unix. Tested over loopback TCP; no live login from Windows yet |
+| H | Fonts | Done |
+| I | Packaging: `install.ps1`, a zip with the binaries side by side | Done; CI also builds the three programs with MSVC in release |
+| J | Porting the Unix-only tests | Done for what `cargo test --workspace` runs on Windows; see [Tests gated on Windows](#tests-gated-on-windows) |
+| K | Lifecycle events over a named pipe instead of Unix datagrams | Done |
+| L | A WebView2 host for HTML pages | Not started (decision 2) |
+
+`limpid setup` builds and runs on Windows: the plugin list is split with
+`;`, the Codex hook names `limpid-core.exe`, settings files keep no Unix
+mode, and pi package paths may start with a drive letter.
+
+MathJax runs on a thread of its own with a 16 MiB stack and an 8 MiB script
+limit (it was the caller's thread and 1 MiB): MSVC's QuickJS frames passed
+1 MiB on mhchem, and a Windows main thread has only 1 MiB.
+
+Test data under `crates/*/tests/{golden,fixtures}` is `-text` in
+`.gitattributes`, so a Windows checkout keeps its LF line endings.
+
+## Tests gated on Windows
+
+Whole files still `#![cfg(unix)]`, because what they test does not exist on
+Windows or needs a Unix tool:
+
+- `limpid/tests/ssh_bridge.rs`, `limpid-core/tests/{bridge_import,bridge_save}.rs`,
+  `limpid-bridge/tests/{bridge,bridge_submit,bridge_resilience}.rs`: they run
+  the remote half (relay, save, submit), which is Unix only, over Unix
+  sockets. The hub's Windows path is covered by the loopback TCP tests in
+  `limpid-bridge/src/{bridge,conn}.rs`.
+- `limpid/tests/remote_import.rs`, `limpid-view/tests/{remote_save,remote_import}.rs`:
+  the same remote half, driven from the viewer.
+- `limpid-view/tests/window.rs`: Wayland/X11 window tests.
+- `limpid-core/tests/codex_integration.rs`: drives a fake `codex` written as
+  a shell script.
+
+Inside files that otherwise run, tests gated `cfg(unix)` check Unix-only
+behaviour (file modes, process groups through `ps`, non-UTF-8 names, `/proc`,
+systemd socket activation); where the behaviour exists on Windows there is a
+`cfg(windows)` counterpart.
 
 ## Decisions for review
 
