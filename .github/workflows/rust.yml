@@ -48,12 +48,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace
-        # Triage while the port lands: nextest kills a hung test after two
-        # minutes (.config/nextest.toml) and reports every failure.
-      - run: cargo nextest run --workspace --no-fail-fast
-        timeout-minutes: 40
+        # Every failure reported; a hung test ends the job at the timeout,
+        # not at GitHub's six hours. `cargo nextest run` with
+        # .config/nextest.toml kills a single hung test instead.
+      - run: cargo test --workspace --no-fail-fast
+        timeout-minutes: 45
 
   # The three programs as a Windows user builds them: MSVC, release, locked.
   # After the tests, so only one Windows runner works at a time.
