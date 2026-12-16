@@ -574,11 +574,8 @@ fn flatten(blocks: &[Block], source: &str, depth: usize, out: &mut Vec<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use std::os::unix::net::UnixListener;
-    #[cfg(unix)]
     use std::{
-        io::{BufRead, BufReader, Write},
+        io::Write,
         sync::{
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -588,9 +585,7 @@ mod tests {
     };
 
     fn scratch(name: &str) -> PathBuf {
-        // Under `/tmp`, not `temp_dir()`: a socket path must stay shorter
-        // than `SUN_LEN`, and the macOS temporary directory uses half of it.
-        let dir = Path::new("/tmp").join(format!(
+        let dir = limpid_testkit::socket_root().join(format!(
             "limpid-page-cmd-{name}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
@@ -623,7 +618,6 @@ mod tests {
         })
     }
 
-    #[cfg(unix)]
     fn answer(markdown: &Path) {
         let mut page = Page::open(markdown).unwrap();
         save(
@@ -694,37 +688,35 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[cfg(unix)]
+    /// A feedback listener that answers every frame with ok and counts them,
+    /// until [`stop_listener`] ends it.
     fn listener(socket: &Path) -> (Arc<AtomicUsize>, Arc<AtomicBool>, thread::JoinHandle<()>) {
-        let listener = UnixListener::bind(socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let listener = ipc::bind(socket).unwrap();
         let count = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (seen, done) = (count.clone(), stop.clone());
         let handle = thread::spawn(move || {
-            while !done.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        // macOS hands the listener's mode to the stream.
-                        stream.set_nonblocking(false).unwrap();
-                        let mut line = String::new();
-                        BufReader::new(stream.try_clone().unwrap())
-                            .read_line(&mut line)
-                            .unwrap();
-                        seen.fetch_add(1, Ordering::SeqCst);
-                        stream.write_all(b"{\"ok\":true}\n").unwrap();
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
+            while let Ok(mut stream) = listener.accept() {
+                if done.load(Ordering::SeqCst) {
+                    break;
                 }
+                if limpid_testkit::read_line(&mut stream).is_empty() {
+                    continue;
+                }
+                seen.fetch_add(1, Ordering::SeqCst);
+                stream.write_all(b"{\"ok\":true}\n").unwrap();
             }
         });
         (count, stop, handle)
     }
 
-    #[cfg(unix)]
+    /// End a [`listener`]: it looks at `stop` when the next connection comes.
+    fn stop_listener(socket: &Path, stop: &AtomicBool, server: thread::JoinHandle<()>) {
+        stop.store(true, Ordering::SeqCst);
+        drop(ipc::connect(socket));
+        server.join().unwrap();
+    }
+
     #[test]
     fn close_wakes_a_listener_once_and_saves_the_delivery() {
         let dir = scratch("close-once");
@@ -751,12 +743,10 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert_eq!(count.load(Ordering::SeqCst), 1, "a second close is silent");
 
-        stop.store(true, Ordering::SeqCst);
-        server.join().unwrap();
+        stop_listener(&socket, &stop, server);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn close_with_no_feedback_does_not_wake_the_listener() {
         let dir = scratch("close-empty");
@@ -775,27 +765,23 @@ mod tests {
         close(&mut page).unwrap();
         thread::sleep(Duration::from_millis(50));
         assert_eq!(count.load(Ordering::SeqCst), 0);
-        stop.store(true, Ordering::SeqCst);
-        server.join().unwrap();
+        stop_listener(&socket, &stop, server);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn remote_close_waits_for_the_session_to_accept() {
         let dir = scratch("close-remote");
         let socket = dir.join("save.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = ipc::bind(&socket).unwrap();
         let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let mut stream = listener.accept().unwrap();
+            let line = limpid_testkit::read_line(&mut stream);
             let request: Value = serde_json::from_str(line.trim()).unwrap();
             assert_eq!(request["submit"], true);
             thread::sleep(Duration::from_millis(200));
-            let mut writer = &stream;
             writeln!(
-                writer,
+                stream,
                 "{}",
                 json!({
                     "state": "remote_saved", "revision": 1,

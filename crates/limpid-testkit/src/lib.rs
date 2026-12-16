@@ -221,6 +221,31 @@ pub fn read_pid(file: &Path) -> u32 {
     }
 }
 
+/// Read one line, with its newline, a byte at a time, so nothing after it
+/// is taken from `reader`. A fake listener reads a request this way before
+/// it writes the answer to the same stream.
+pub fn read_line(reader: &mut impl std::io::Read) -> String {
+    let mut line = Vec::new();
+    let mut byte = [0];
+    while reader.read(&mut byte).is_ok_and(|read| read == 1) {
+        line.push(byte[0]);
+        if byte[0] == b'\n' {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&line).into_owned()
+}
+
+/// A directory to make short-lived sockets under. `/tmp` on Unix, not
+/// `temp_dir()`: a socket path must stay shorter than `SUN_LEN`, and the
+/// macOS temporary directory uses half of it.
+pub fn socket_root() -> PathBuf {
+    if cfg!(unix) {
+        return PathBuf::from("/tmp");
+    }
+    std::env::temp_dir()
+}
+
 /// Run the script and exit, when this process was started as a stub.
 /// Otherwise return at once.
 pub fn run_if_asked() {
@@ -463,6 +488,15 @@ mod tests {
         assert!(printed.contains(name), "{printed}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo words");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_stop_at_the_newline_when_reading_a_line() {
+        let mut input: &[u8] = b"first\nsecond";
+        assert_eq!(read_line(&mut input), "first\n");
+        assert_eq!(input, b"second");
+        assert_eq!(read_line(&mut input), "second");
+        assert_eq!(read_line(&mut input), "");
     }
 
     #[test]

@@ -255,7 +255,7 @@ pub fn serve(listener: ipc::Listener, sender: mpsc::Sender<Handoff>) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -285,7 +285,7 @@ mod tests {
     }
     #[test]
     fn should_receive_the_handoff_when_the_sender_closed_before_it_was_read() {
-        let dir = limpid_platform::files::canonical("/tmp")
+        let dir = limpid_platform::files::canonical(std::env::temp_dir())
             .unwrap()
             .join(format!("limpid-closed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

@@ -79,11 +79,10 @@ pub fn bind_socket(path: &Path) -> Result<ipc::Listener, String> {
     ipc::bind(path).map_err(|error| error.to_string())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
 
     fn pair(name: &str) -> (ipc::Stream, ipc::Stream, std::path::PathBuf) {
@@ -317,11 +316,17 @@ mod tests {
                 .contains("already running")
         );
         drop(first);
-        // The file remains but nothing listens: stale.
+        // On Unix the file remains but nothing listens: stale. A Windows
+        // pipe leaves nothing behind.
+        #[cfg(unix)]
         assert!(socket.exists());
         let second = bind_socket(&socket).unwrap();
-        let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&socket).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         drop(second);
         std::fs::remove_dir_all(dir).unwrap();
     }
