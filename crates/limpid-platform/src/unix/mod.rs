@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod ipc;
 pub mod launch;
 pub mod library;
+pub mod net;
 pub mod process;
 
 /// Tests that change the environment hold this lock, so they do not race

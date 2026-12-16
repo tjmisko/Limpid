@@ -408,11 +408,17 @@ fn owned_by_this_user(handle: HANDLE) -> io::Result<bool> {
 }
 
 /// The `TOKEN_USER` of this process, in a buffer aligned for it.
-fn token_user() -> io::Result<Vec<u64>> {
+pub(super) fn token_user() -> io::Result<Vec<u64>> {
+    // SAFETY: the pseudo-handle of this process is always valid.
+    token_user_of(unsafe { GetCurrentProcess() })
+}
+
+/// The `TOKEN_USER` of the process behind `process` (opened with at least
+/// `PROCESS_QUERY_LIMITED_INFORMATION`), in a buffer aligned for it.
+pub(super) fn token_user_of(process: HANDLE) -> io::Result<Vec<u64>> {
     let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: the pseudo-handle of this process needs no closing; the token
-    // is closed below.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: `process` is open for querying; the token is closed below.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut needed = 0;
