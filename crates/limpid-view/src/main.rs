@@ -342,11 +342,8 @@ fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(),
     let mut app = App::new(factory, config, args.separate)
         .with_empty_page(empty)
         .with_turn_picker(turn_picker);
-    #[cfg(unix)]
-    {
-        let emitter = limpid_view::events::Emitter::from_settings(&settings_for_empty.events);
-        app = app.with_events(emitter);
-    }
+    let emitter = limpid_view::events::Emitter::from_settings(&settings_for_empty.events);
+    app = app.with_events(emitter);
     let result = event_loop
         .run_app(&mut app)
         .map_err(|error| error.to_string());

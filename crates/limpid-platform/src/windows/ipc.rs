@@ -8,16 +8,22 @@ use interprocess::{
     },
 };
 use std::{
+    collections::HashMap,
     io,
     os::windows::io::{AsHandle as _, AsRawHandle as _},
-    path::Path,
-    sync::atomic::{AtomicU32, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_NOT_CONNECTED, HANDLE,
-        LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
+        ERROR_PIPE_NOT_CONNECTED, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Security::{
         Authorization::{
@@ -25,11 +31,19 @@ use windows_sys::Win32::{
             SDDL_REVISION_1, SE_KERNEL_OBJECT,
         },
         EqualSid, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID,
-        TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
+        WinLocalSystemSid,
     },
-    Storage::FileSystem::{ReadFile, WriteFile},
+    Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+        PIPE_ACCESS_INBOUND, READ_CONTROL, ReadFile, WriteFile,
+    },
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_MESSAGE,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        },
         Threading::{
             CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
         },
@@ -318,11 +332,23 @@ pub fn bind(path: &Path) -> io::Result<Listener> {
     Ok(Listener { listener })
 }
 
+/// A security descriptor that admits only the owner, the system and the
+/// administrators, as `interprocess` wants it.
 fn owner_only() -> io::Result<SecurityDescriptor> {
+    with_owner_only(|raw| {
+        // SAFETY: `raw` is a valid descriptor for the length of the call.
+        unsafe { BorrowedSecurityDescriptor::from_ptr(raw).to_owned_sd() }
+    })?
+}
+
+/// Call `with` with a pointer to that descriptor, valid only for the call.
+fn with_owner_only<T>(with: impl FnOnce(*mut std::ffi::c_void) -> T) -> io::Result<T> {
     let descriptor: Vec<u16> = "D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)\0"
         .encode_utf16()
         .collect();
     let mut raw = std::ptr::null_mut();
+    // SAFETY: the string is NUL-terminated; `raw` receives a buffer that is
+    // freed below.
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             descriptor.as_ptr(),
@@ -334,9 +360,10 @@ fn owner_only() -> io::Result<SecurityDescriptor> {
     if converted == 0 {
         return Err(io::Error::last_os_error());
     }
-    let owned = unsafe { BorrowedSecurityDescriptor::from_ptr(raw).to_owned_sd() };
+    let result = with(raw);
+    // SAFETY: allocated by the conversion above, freed once.
     unsafe { LocalFree(raw) };
-    owned
+    Ok(result)
 }
 
 /// Whether the kernel object behind `handle` is owned by the user this
@@ -409,6 +436,303 @@ fn token_user() -> io::Result<Vec<u64>> {
         return Err(error);
     }
     Ok(buffer)
+}
+
+/// The largest message a [`DatagramReceiver`] takes.
+const DATAGRAM_LIMIT: usize = 64 * 1024;
+
+/// How long a datagram may wait for room in the pipe before it is dropped.
+const DATAGRAM_WRITE_WAIT_MS: u32 = 50;
+
+/// A raw handle that is closed when dropped.
+#[derive(Debug)]
+struct Handle(HANDLE);
+
+// SAFETY: a kernel handle may be used from any thread.
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open and closed only here.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Sends small messages, each whole or not at all, to listeners that may
+/// not be there. Sending never waits long. On Windows a listener is a
+/// message-mode named pipe; the sender connects to it once and writes each
+/// message with one write, connecting again when the pipe has gone.
+#[derive(Debug, Default)]
+pub struct DatagramSender {
+    pipes: Mutex<HashMap<PathBuf, Handle>>,
+}
+
+impl DatagramSender {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self::default())
+    }
+
+    /// Send `bytes` as one message to the listener at `path`. Fails when
+    /// nothing listens there, when the pipe is another user's, or when the
+    /// listener has stopped reading.
+    pub fn send_to(&self, bytes: &[u8], path: &Path) -> io::Result<()> {
+        let mut pipes = self
+            .pipes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !pipes.contains_key(path) {
+            pipes.insert(path.to_path_buf(), open_for_messages(path)?);
+        }
+        let handle = pipes[path].0;
+        let length = u32::try_from(bytes.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let written = overlapped(handle, DATAGRAM_WRITE_WAIT_MS, |pending| {
+            // SAFETY: `bytes` outlives the operation: `overlapped` returns
+            // only once it has ended.
+            unsafe { WriteFile(handle, bytes.as_ptr(), length, std::ptr::null_mut(), pending) }
+        });
+        match written {
+            Ok(count) if count == bytes.len() => Ok(()),
+            Ok(_) => {
+                pipes.remove(path);
+                Err(io::ErrorKind::WriteZero.into())
+            }
+            Err(error) => {
+                // Gone or stuck: connect afresh next time.
+                pipes.remove(path);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Open the pipe `path` stands for, for writing, if it is this user's.
+fn open_for_messages(path: &Path) -> io::Result<Handle> {
+    let name = wide(&pipe_path(path));
+    // SAFETY: the name is NUL-terminated; the result is checked.
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_WRITE | READ_CONTROL,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = Handle(handle);
+    if !owned_by_this_user(handle.0)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("the pipe at {} belongs to another user", path.display()),
+        ));
+    }
+    Ok(handle)
+}
+
+/// The listening end of a [`DatagramSender`]: a message-mode named pipe
+/// that any number of senders may connect to. One thread waits for senders
+/// and one more reads from each.
+#[derive(Debug)]
+pub struct DatagramReceiver {
+    messages: mpsc::Receiver<Vec<u8>>,
+    shared: Arc<ReceiverShared>,
+    name: Vec<u16>,
+}
+
+#[derive(Debug, Default)]
+struct ReceiverShared {
+    stopping: AtomicBool,
+    /// Every pipe instance a thread may be blocked on.
+    instances: Mutex<Vec<Arc<Handle>>>,
+}
+
+impl DatagramReceiver {
+    pub fn bind(path: &Path) -> io::Result<Self> {
+        let name = wide(&pipe_path(path));
+        let first = datagram_instance(&name, true).map_err(|error| {
+            if error.kind() != io::ErrorKind::PermissionDenied {
+                return error;
+            }
+            io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("already listening at {}", path.display()),
+            )
+        })?;
+        let (sender, messages) = mpsc::channel();
+        let shared = Arc::new(ReceiverShared::default());
+        let (accept_name, accept_shared) = (name.clone(), shared.clone());
+        std::thread::Builder::new()
+            .name("limpid-datagrams".into())
+            .spawn(move || accept_datagram_senders(first, &accept_name, &accept_shared, &sender))?;
+        Ok(Self {
+            messages,
+            shared,
+            name,
+        })
+    }
+
+    /// The next message, waiting at most `timeout` for it
+    /// ([`io::ErrorKind::TimedOut`] when none comes).
+    pub fn recv_timeout(&self, timeout: Duration) -> io::Result<Vec<u8>> {
+        self.messages.recv_timeout(timeout).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut.into(),
+            mpsc::RecvTimeoutError::Disconnected => io::ErrorKind::BrokenPipe.into(),
+        })
+    }
+}
+
+impl Drop for DatagramReceiver {
+    fn drop(&mut self) {
+        self.shared.stopping.store(true, Ordering::SeqCst);
+        let instances = self
+            .shared
+            .instances
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for instance in instances.iter() {
+            // SAFETY: the handle is open while its `Arc` lives. This ends
+            // the blocking call another thread has on it.
+            unsafe { CancelIoEx(instance.0, std::ptr::null()) };
+        }
+        drop(instances);
+        // The accepting thread may be between two calls: a connection wakes it.
+        // SAFETY: the name is NUL-terminated; the handle, if any, is closed at once.
+        unsafe {
+            let wake = CreateFileW(
+                self.name.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            );
+            if wake != INVALID_HANDLE_VALUE {
+                CloseHandle(wake);
+            }
+        }
+    }
+}
+
+/// One instance of the message pipe `name`, for reading.
+fn datagram_instance(name: &[u16], first: bool) -> io::Result<Handle> {
+    let mut open_mode = PIPE_ACCESS_INBOUND;
+    if first {
+        open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    }
+    let created = with_owner_only(|descriptor| {
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        // SAFETY: the name is NUL-terminated and `attributes` outlives the call.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                name.as_ptr(),
+                open_mode,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                0,
+                DATAGRAM_LIMIT as u32,
+                0,
+                &attributes,
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(handle)
+    })?;
+    Ok(Handle(created?))
+}
+
+/// Wait for senders, one pipe instance each, and start a reader for each.
+fn accept_datagram_senders(
+    first: Handle,
+    name: &[u16],
+    shared: &Arc<ReceiverShared>,
+    messages: &mpsc::Sender<Vec<u8>>,
+) {
+    let mut next = Some(first);
+    while let Some(instance) = next.take() {
+        let instance = Arc::new(instance);
+        {
+            let mut instances = shared
+                .instances
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if shared.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            instances.push(instance.clone());
+        }
+        // SAFETY: the handle is open; a blocking wait for a client.
+        let connected = unsafe { ConnectNamedPipe(instance.0, std::ptr::null_mut()) } != 0
+            || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32);
+        if shared.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        // Make the next instance before reading, so the name never goes away.
+        next = datagram_instance(name, false).ok();
+        if !connected {
+            forget_instance(shared, &instance);
+            continue;
+        }
+        let (reader_shared, reader_messages) = (shared.clone(), messages.clone());
+        let spawned = std::thread::Builder::new()
+            .name("limpid-datagram-reader".into())
+            .spawn(move || {
+                read_datagrams(&instance, &reader_messages);
+                forget_instance(&reader_shared, &instance);
+            });
+        if spawned.is_err() {
+            return;
+        }
+    }
+}
+
+fn forget_instance(shared: &ReceiverShared, instance: &Arc<Handle>) {
+    shared
+        .instances
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|kept| !Arc::ptr_eq(kept, instance));
+}
+
+/// Pass on each message one sender writes, until it goes away.
+fn read_datagrams(instance: &Handle, messages: &mpsc::Sender<Vec<u8>>) {
+    let mut buffer = vec![0u8; DATAGRAM_LIMIT];
+    loop {
+        let mut length = 0;
+        // SAFETY: the buffer holds DATAGRAM_LIMIT bytes; a blocking read.
+        let read = unsafe {
+            ReadFile(
+                instance.0,
+                buffer.as_mut_ptr(),
+                DATAGRAM_LIMIT as u32,
+                &mut length,
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            // The sender closed, the receiver is going, or the message was
+            // larger than any we take.
+            return;
+        }
+        if messages.send(buffer[..length as usize].to_vec()).is_err() {
+            return;
+        }
+    }
 }
 
 /// How long a read may wait for data; `None` for as long as it takes.
@@ -623,6 +947,100 @@ mod tests {
         let _served_second = listener.accept().unwrap();
         second.join().unwrap().unwrap();
         drop(first);
+    }
+
+    #[test]
+    fn should_deliver_each_message_whole_when_a_receiver_listens() {
+        let path = pipe("datagram");
+        let receiver = DatagramReceiver::bind(&path).unwrap();
+        let sender = DatagramSender::new().unwrap();
+        sender.send_to(b"one", &path).unwrap();
+        sender.send_to(b"two", &path).unwrap();
+        sender.send_to(&[7; 2048], &path).unwrap();
+        let wait = Duration::from_secs(5);
+        assert_eq!(receiver.recv_timeout(wait).unwrap(), b"one");
+        assert_eq!(receiver.recv_timeout(wait).unwrap(), b"two");
+        assert_eq!(receiver.recv_timeout(wait).unwrap(), vec![7; 2048]);
+        let error = receiver.recv_timeout(Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn should_hear_several_senders_when_they_send_at_once() {
+        let path = pipe("datagram-many");
+        let receiver = DatagramReceiver::bind(&path).unwrap();
+        let senders: Vec<_> = (0..4u8)
+            .map(|id| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let sender = DatagramSender::new().unwrap();
+                    // A listener between two senders is busy for a moment.
+                    let started = Instant::now();
+                    while sender.send_to(&[id], &path).is_err() {
+                        assert!(started.elapsed() < Duration::from_secs(5));
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    sender.send_to(&[id, id], &path).unwrap();
+                    sender
+                })
+            })
+            .collect();
+        let mut heard = Vec::new();
+        for _ in 0..8 {
+            heard.push(receiver.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        heard.sort();
+        let expected: Vec<Vec<u8>> = (0..4u8).flat_map(|id| [vec![id], vec![id, id]]).collect();
+        assert_eq!(heard, expected);
+        for sender in senders {
+            sender.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn should_fail_without_waiting_when_nothing_listens() {
+        let sender = DatagramSender::new().unwrap();
+        let started = Instant::now();
+        let error = sender.send_to(b"x", &pipe("datagram-missing")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn should_reach_a_new_receiver_when_the_old_one_has_gone() {
+        let path = pipe("datagram-again");
+        let sender = DatagramSender::new().unwrap();
+        let first = DatagramReceiver::bind(&path).unwrap();
+        sender.send_to(b"a", &path).unwrap();
+        assert_eq!(first.recv_timeout(Duration::from_secs(5)).unwrap(), b"a");
+        drop(first);
+        // The name is free once the old receiver's threads have let go.
+        let started = Instant::now();
+        let second = loop {
+            match DatagramReceiver::bind(&path) {
+                Ok(receiver) => break receiver,
+                Err(_) => {
+                    // Writing to the dead pipe makes the sender let go of it.
+                    let _ = sender.send_to(b"lost", &path);
+                    assert!(started.elapsed() < Duration::from_secs(5));
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        };
+        let started = Instant::now();
+        while sender.send_to(b"b", &path).is_err() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(second.recv_timeout(Duration::from_secs(5)).unwrap(), b"b");
+    }
+
+    #[test]
+    fn should_refuse_a_second_receiver_when_the_name_is_taken() {
+        let path = pipe("datagram-taken");
+        let _first = DatagramReceiver::bind(&path).unwrap();
+        let error = DatagramReceiver::bind(&path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
     }
 
     #[test]

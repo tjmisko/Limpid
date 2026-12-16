@@ -1,4 +1,5 @@
-// Window lifecycle events, one datagram each, to the sockets in `[events]`.
+// Window lifecycle events, one message each, to the sockets in `[events]`
+// (Unix datagrams; message pipes on Windows).
 // The wire format is in EVENTS.md. Sending never blocks the window and every
 // error is ignored.
 
@@ -7,7 +8,6 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     hash::Hash,
-    os::unix::net::UnixDatagram,
     path::{Path, PathBuf},
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread::JoinHandle,
@@ -207,7 +207,8 @@ pub struct Emitter {
 impl Emitter {
     pub fn from_settings(settings: &limpid_core::settings::Events) -> Option<Self> {
         let home = limpid_platform::dirs::home();
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR");
+        // The variable that names the runtime directory on this platform.
+        let runtime = std::env::var_os(limpid_platform::dirs::RUNTIME_DIR);
         let sockets = settings
             .sockets
             .iter()
@@ -222,10 +223,7 @@ impl Emitter {
         }
         let (commands, inbox) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let sender = UnixDatagram::unbound().ok();
-            if let Some(sender) = &sender {
-                let _ = sender.set_nonblocking(true);
-            }
+            let sender = limpid_platform::ipc::DatagramSender::new().ok();
             let pid = std::process::id();
             let send = |window: u32, kind: Kind| {
                 let Some(sender) = &sender else { return };
@@ -415,27 +413,24 @@ mod tests {
         }
     }
 
-    fn receiver(dir: &Scratch, name: &str) -> (UnixDatagram, PathBuf) {
+    use limpid_platform::ipc::DatagramReceiver;
+
+    fn receiver(dir: &Scratch, name: &str) -> (DatagramReceiver, PathBuf) {
         let path = dir.0.join(name);
-        let socket = UnixDatagram::bind(&path).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        (socket, path)
+        (DatagramReceiver::bind(&path).unwrap(), path)
     }
 
-    fn receive(socket: &UnixDatagram) -> Event {
-        let mut buffer = [0u8; MAX_DATAGRAM];
-        let length = socket.recv(&mut buffer).unwrap();
-        decode(&buffer[..length]).expect("a valid event")
+    fn receive(socket: &DatagramReceiver) -> Event {
+        let bytes = socket.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(bytes.len() <= MAX_DATAGRAM);
+        decode(&bytes).expect("a valid event")
     }
 
-    fn assert_quiet(socket: &UnixDatagram) {
-        socket
-            .set_read_timeout(Some(Duration::from_millis(150)))
-            .unwrap();
-        let mut buffer = [0u8; MAX_DATAGRAM];
-        assert!(socket.recv(&mut buffer).is_err(), "an unexpected datagram");
+    fn assert_quiet(socket: &DatagramReceiver) {
+        assert!(
+            socket.recv_timeout(Duration::from_millis(150)).is_err(),
+            "an unexpected datagram"
+        );
     }
 
     fn show_of(event: &Event) -> &Show {
