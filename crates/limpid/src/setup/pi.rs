@@ -112,7 +112,8 @@ fn limpid_package(agent: &Path) -> Option<PathBuf> {
         .as_array()?
         .iter()
         .filter_map(package_source)
-        .filter(|source| !source.contains(':') || source.starts_with('/'))
+        // `npm:x` and `git:x` name no folder; `C:\x` on Windows does.
+        .filter(|source| !source.contains(':') || Path::new(source).is_absolute())
         // A relative path is read from the folder of the settings file.
         .map(|source| agent.join(expand_home(source)))
         .find(|package| package.join(PACKAGE_EXTENSION).is_file())

@@ -839,22 +839,23 @@ mod tests {
         let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin\"}}}}");
         assert_eq!(
             written(&text),
-            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin{SEPARATOR}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_not_double_the_colon_when_the_value_ends_with_one() {
-        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" /a:/b: \"}}}}");
+        let s = SEPARATOR;
+        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" /a{s}/b{s} \"}}}}");
         assert_eq!(
             written(&text),
-            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/a:/b:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/a{s}/b{s}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_replace_the_value_when_it_names_no_directory() {
-        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" : \"}}}}");
+        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" {SEPARATOR} \"}}}}");
         assert_eq!(
             written(&text),
             format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"{DIR}\"}}}}")
@@ -866,13 +867,17 @@ mod tests {
         let text = "{\"env\": {\"claude_code_plugin_dirs\": \"/a\"}}";
         assert_eq!(
             written(text),
-            format!("{{\"env\": {{\"claude_code_plugin_dirs\": \"/a:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"claude_code_plugin_dirs\": \"/a{SEPARATOR}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_count_as_registered_when_the_path_is_one_of_several_or_has_a_trailing_slash() {
-        for value in [DIR.to_owned(), format!("{DIR}/"), format!("/a: {DIR} :/b")] {
+        for value in [
+            DIR.to_owned(),
+            format!("{DIR}/"),
+            format!("/a{SEPARATOR} {DIR} {SEPARATOR}/b"),
+        ] {
             let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"{value}\"}}}}");
             assert_eq!(plan(&text, DIR, None), Ok(Plan::Registered), "{value}");
         }
