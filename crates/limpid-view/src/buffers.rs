@@ -106,7 +106,7 @@ pub fn cd_target(
         Some(typed) => current.join(crate::paths::expand_home(typed, home)),
     };
     let shown = argument.unwrap_or("~");
-    match named.canonicalize() {
+    match limpid_platform::files::canonical(&named) {
         Ok(dir) if dir.is_dir() => Ok(dir),
         _ => Err(format!("E344: Can't find directory \"{shown}\" in cdpath")),
     }
@@ -117,7 +117,7 @@ pub type HandoffFor = fn(&Path, Scheme) -> Result<Handoff, String>;
 
 /// The path that names a buffer: canonical when the file exists.
 fn buffer_key(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    limpid_platform::files::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Move a buffer's file to the top of the recent files.

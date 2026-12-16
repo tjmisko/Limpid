@@ -324,7 +324,11 @@ mod tests {
         let index_file = index_of(&[turn("p", "one", None)]).write(&paths).unwrap();
         let cache = paths.cache_dir().unwrap();
         let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        File::open(&index_file)
+        // Opened for writing: Windows refuses to set times through a
+        // read-only handle.
+        File::options()
+            .write(true)
+            .open(&index_file)
             .unwrap()
             .set_times(FileTimes::new().set_modified(base))
             .unwrap();
@@ -333,7 +337,9 @@ mod tests {
             newest = cache.join(format!("claude-{number:04}.md"));
             File::create(&newest).unwrap();
             std::fs::write(newest.with_extension("meta.json"), r#"{"agent":"claude"}"#).unwrap();
-            File::open(&newest)
+            File::options()
+                .write(true)
+                .open(&newest)
                 .unwrap()
                 .set_times(FileTimes::new().set_modified(base + Duration::from_secs(1 + number)))
                 .unwrap();

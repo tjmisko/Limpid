@@ -58,15 +58,15 @@ pub fn resolve(src: &str, env: &BoxEnv) -> Result<PathBuf, Failure> {
         return Err(Failure::Remote);
     }
     let local = match src.strip_prefix("file://") {
-        Some(rest) => rest,
+        Some(rest) => limpid_platform::file_url::to_path_text(rest),
         None => {
             if has_scheme(src) {
                 return Err(Failure::Remote);
             }
-            src
+            src.into()
         }
     };
-    let local = local.split(['?', '#']).next().unwrap_or(local);
+    let local = local.split(['?', '#']).next().unwrap_or(&local);
     let path = PathBuf::from(percent_decode(local));
     if path.is_absolute() {
         return Ok(path);
@@ -370,6 +370,9 @@ mod tests {
         }
     }
 
+    // Not on Windows: a file name cannot hold a colon there, and one letter
+    // before a colon is a drive.
+    #[cfg(not(windows))]
     #[test]
     fn should_treat_a_colon_in_a_file_name_as_a_path_when_it_is_not_a_scheme() {
         let env = env_in("/d");

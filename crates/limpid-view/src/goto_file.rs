@@ -9,7 +9,7 @@ use limpid_core::{
 use std::{
     ops::Range,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// What a search of a source range found.
@@ -61,7 +61,10 @@ pub struct SpawnOpener;
 impl Opener for SpawnOpener {
     fn open(&self, argv: &[String]) -> Result<(), String> {
         let (program, args) = argv.split_first().ok_or("open_command is empty")?;
-        Command::new(program)
+        // Not `process::command`: it suppresses the console window on
+        // Windows, and the user's open command may be a console program
+        // (nvim in a terminal wrapper, say) that must get a window of its own.
+        std::process::Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -74,11 +77,9 @@ impl Opener for SpawnOpener {
 
 /// The opener used when `view.open_command` is unset, for `os` (as in
 /// `std::env::consts::OS`).
-fn default_template(os: &str) -> &'static str {
-    match os {
-        "macos" => "open {path}",
-        _ => "xdg-open {path}",
-    }
+fn default_template(os: &str) -> String {
+    let program = limpid_platform::launch::opener(os);
+    format!("{program} {{path}}")
 }
 
 /// The argv for opening `target`: `template` split on whitespace (no shell),
@@ -87,6 +88,7 @@ fn default_template(os: &str) -> &'static str {
 pub fn expand_command(template: Option<&str>, target: &Target, os: &str) -> Vec<String> {
     let template = template
         .filter(|template| !template.trim().is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| default_template(os));
     let path = target.path.to_string_lossy();
     let line = target.line.unwrap_or(1).to_string();
@@ -125,6 +127,7 @@ pub fn current_os() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn target(path: &str, line: Option<u32>) -> Target {
         Target {
@@ -159,6 +162,11 @@ mod tests {
         let t = target("/a/b.rs", None);
         assert_eq!(expand_command(None, &t, "linux"), ["xdg-open", "/a/b.rs"]);
         assert_eq!(expand_command(None, &t, "macos"), ["open", "/a/b.rs"]);
+        let windows = target(r"C:\my dir\a b.rs", Some(3));
+        assert_eq!(
+            expand_command(None, &windows, "windows"),
+            ["explorer", r"C:\my dir\a b.rs"]
+        );
         assert_eq!(
             expand_command(Some("  "), &t, "linux"),
             ["xdg-open", "/a/b.rs"]
@@ -188,7 +196,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         // git reports the repository by its real path, and the macOS
         // temporary directory is behind a symlink.
-        let root = root.canonicalize().unwrap();
+        let root = limpid_platform::files::canonical(root).unwrap();
         let repo = root.join("repo");
         let sub = repo.join("crates/app");
         std::fs::create_dir_all(sub.join("src")).unwrap();
@@ -206,7 +214,7 @@ mod tests {
         std::fs::write(&page, markdown).unwrap();
         std::fs::write(
             page.with_extension("meta.json"),
-            format!(r#"{{"title":"T","cwd":"{}"}}"#, sub.display()),
+            serde_json::json!({"title": "T", "cwd": sub}).to_string(),
         )
         .unwrap();
         let doc = limpid_core::doc::parse(

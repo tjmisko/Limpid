@@ -21,7 +21,7 @@ use super::{
     Backend, BackendError, Formula, MathSettings, Rendered, find_binary, numbered_files,
     run_command, svgmeta, tail,
 };
-use std::{ffi::OsString, path::Path, process::Command};
+use std::{ffi::OsString, path::Path};
 
 const JOB: &str = "batch";
 const MITEX_IMPORT: &str = "#import \"@preview/mitex:0.2.4\": mitex-scope";
@@ -58,7 +58,7 @@ impl Backend for TypstBackend {
         let work = out.join("typst");
         std::fs::create_dir_all(&work)?;
         std::fs::write(work.join(format!("{JOB}.typ")), source)?;
-        let mut command = Command::new(binary);
+        let mut command = limpid_platform::process::command(binary);
         command.current_dir(&work).args([
             "compile",
             "--format",
@@ -417,8 +417,10 @@ mod tests {
 
     #[test]
     fn should_be_available_when_typst_setting_names_an_executable_path() {
+        // This test binary: a program every platform is sure to have.
+        let program = std::env::current_exe().unwrap();
         let settings = MathSettings {
-            typst: "/bin/sh".into(),
+            typst: program.to_string_lossy().into_owned(),
             ..MathSettings::default()
         };
         let backend = TypstBackend::new(settings.clone(), Some(OsStr::new("").to_owned()));

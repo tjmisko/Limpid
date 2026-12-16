@@ -1,7 +1,8 @@
 //! Versioned bridge protocol for carrying agent pages between machines.
 //!
 //! A *relay* (the page sender, typically remote) connects to a *hub* (the
-//! viewer side, local) over a Unix socket. Frames are a 4-byte big-endian
+//! viewer side, local) over a Unix socket, or on Windows over loopback TCP
+//! (see [`crate::conn`]). Frames are a 4-byte big-endian
 //! length followed by a JSON body. The relay sends `Open` and `Close`; the
 //! hub sends `Save` and `Submit` back over the connection that opened the
 //! page. Remote paths are metadata only; neither side opens the other's files.
@@ -10,16 +11,14 @@
 //! connection. When that connection is gone the operation fails; it never
 //! falls back to local clipboard or terminal delivery.
 
+use crate::conn::{Endpoint, Listener, Stream};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fmt,
     io::{self, Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
-    path::{Path, PathBuf},
+    net::SocketAddr,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -210,7 +209,7 @@ impl Decoder {
 }
 
 /// Read until one item is available. `Ok(None)` means clean EOF between frames.
-fn read_item(stream: &mut UnixStream, dec: &mut Decoder) -> Result<Option<Decoded>, BridgeError> {
+fn read_item(stream: &mut impl Read, dec: &mut Decoder) -> Result<Option<Decoded>, BridgeError> {
     loop {
         if let Some(item) = dec.next_item()? {
             return Ok(Some(item));
@@ -242,14 +241,14 @@ fn read_item(stream: &mut UnixStream, dec: &mut Decoder) -> Result<Option<Decode
 
 /// Shared write side plus request/ack correlation for one connection.
 struct Peer {
-    writer: Mutex<UnixStream>,
+    writer: Mutex<Stream>,
     pending: Mutex<HashMap<u64, Sender<Body>>>,
     next_id: AtomicU64,
     open: AtomicBool,
 }
 
 impl Peer {
-    fn new(stream: UnixStream) -> Arc<Self> {
+    fn new(stream: Stream) -> Arc<Self> {
         Arc::new(Self {
             writer: Mutex::new(stream),
             pending: Mutex::new(HashMap::new()),
@@ -308,7 +307,7 @@ impl Peer {
     fn close(&self) {
         self.open.store(false, Ordering::SeqCst);
         if let Ok(w) = self.writer.lock() {
-            let _ = w.shutdown(std::net::Shutdown::Both);
+            let _ = w.shutdown();
         }
         // Dropping the senders wakes every waiter with Disconnected.
         self.pending.lock().unwrap().clear();
@@ -341,7 +340,7 @@ struct HubState {
 }
 
 pub struct Hub {
-    path: PathBuf,
+    endpoint: Endpoint,
     state: Arc<HubState>,
     timeout: Duration,
     /// Whether shutdown removes the socket file; not when a service manager
@@ -352,21 +351,37 @@ pub struct Hub {
 impl Hub {
     /// Bind a private (0600) socket at `path`. Fails if something already
     /// lives there; stale endpoints are not removed.
+    #[cfg(unix)]
     pub fn bind(path: &Path, sink: Arc<dyn PageSink>) -> io::Result<Hub> {
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Self::serve(listener, path, sink, true))
+        let listener = Listener::bind_local(path)?;
+        let endpoint = listener.endpoint(path)?;
+        Ok(Self::serve(listener, endpoint, sink, true))
+    }
+
+    /// Listen on loopback TCP at `address` (port 0 picks a free one; see
+    /// [`Hub::endpoint`]). Only connections from processes of this user are
+    /// served: Windows and Linux can tell, other systems refuse every one.
+    pub fn bind_loopback(address: SocketAddr, sink: Arc<dyn PageSink>) -> io::Result<Hub> {
+        let listener = Listener::bind_loopback(address)?;
+        let endpoint = listener.endpoint(Path::new(""))?;
+        Ok(Self::serve(listener, endpoint, sink, false))
     }
 
     /// Serve a listener created elsewhere, such as a socket systemd passed
     /// in. `path` is where it is bound; shutdown leaves that file in place.
-    pub fn from_listener(listener: UnixListener, path: &Path, sink: Arc<dyn PageSink>) -> Hub {
-        Self::serve(listener, path, sink, false)
+    pub fn from_listener(
+        listener: impl Into<Listener>,
+        path: &Path,
+        sink: Arc<dyn PageSink>,
+    ) -> io::Result<Hub> {
+        let listener = listener.into();
+        let endpoint = listener.endpoint(path)?;
+        Ok(Self::serve(listener, endpoint, sink, false))
     }
 
     fn serve(
-        listener: UnixListener,
-        path: &Path,
+        listener: Listener,
+        endpoint: Endpoint,
         sink: Arc<dyn PageSink>,
         owns_socket: bool,
     ) -> Hub {
@@ -377,17 +392,23 @@ impl Hub {
         });
         let accept_state = state.clone();
         thread::spawn(move || {
-            for stream in listener.incoming() {
+            loop {
+                let stream = listener.accept();
                 if accept_state.stop.load(Ordering::SeqCst) {
                     break;
                 }
                 let Ok(stream) = stream else { continue };
+                // A TCP hub is reachable by every local user: serve only
+                // this user's processes (the login's ssh).
+                if !stream.peer_is_this_user() {
+                    continue;
+                }
                 let st = accept_state.clone();
                 thread::spawn(move || serve_connection(st, stream));
             }
         });
         Hub {
-            path: path.to_path_buf(),
+            endpoint,
             state,
             timeout: REQUEST_TIMEOUT,
             owns_socket,
@@ -399,8 +420,9 @@ impl Hub {
         self
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// Where relays connect: the socket path, or the TCP address.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
     }
 
     /// Session recorded for an open instance, if still bound.
@@ -479,7 +501,7 @@ impl Hub {
     /// Stop accepting and remove the socket file this hub created.
     pub fn shutdown(&self) {
         self.state.stop.store(true, Ordering::SeqCst);
-        let _ = UnixStream::connect(&self.path);
+        let _ = self.endpoint.connect();
         let peers: Vec<_> = {
             let b = self.state.bindings.lock().unwrap();
             b.values().map(|b| b.peer.clone()).collect()
@@ -487,8 +509,10 @@ impl Hub {
         for p in peers {
             p.close();
         }
-        if self.owns_socket {
-            let _ = std::fs::remove_file(&self.path);
+        if self.owns_socket
+            && let Some(file) = self.endpoint.file()
+        {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -507,7 +531,7 @@ fn error_body(reply_to: Option<u64>, code: ErrorCode, message: impl Into<String>
     }
 }
 
-fn serve_connection(state: Arc<HubState>, mut stream: UnixStream) {
+fn serve_connection(state: Arc<HubState>, mut stream: Stream) {
     let Ok(write_half) = stream.try_clone() else {
         return;
     };
@@ -616,7 +640,7 @@ fn serve_connection(state: Arc<HubState>, mut stream: UnixStream) {
     }
 }
 
-fn handshake(peer: &Arc<Peer>, stream: &mut UnixStream, dec: &mut Decoder) -> Option<String> {
+fn handshake(peer: &Arc<Peer>, stream: &mut Stream, dec: &mut Decoder) -> Option<String> {
     let item = read_item(stream, dec).ok()??;
     let frame = match item {
         Decoded::Frame(f) => f,
@@ -712,8 +736,11 @@ pub struct Relay {
 /// recorded it at connect time. Through an SSH forward that is the login's
 /// own `sshd` process.
 #[cfg(target_os = "linux")]
-fn listener_pid(stream: &UnixStream) -> Option<i32> {
+fn listener_pid(stream: &Stream) -> Option<i32> {
     use std::os::fd::AsRawFd;
+    let Stream::Unix(stream) = stream else {
+        return None;
+    };
     let mut credentials = libc::ucred {
         pid: 0,
         uid: 0,
@@ -734,22 +761,33 @@ fn listener_pid(stream: &UnixStream) -> Option<i32> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn listener_pid(_stream: &UnixStream) -> Option<i32> {
+fn listener_pid(_stream: &Stream) -> Option<i32> {
     None
 }
 
 impl Relay {
-    /// Connect to a hub and complete the handshake for `route`.
+    /// Connect to a hub's socket and complete the handshake for `route`.
+    #[cfg(unix)]
     pub fn connect(socket: &Path, route: &str) -> Result<Relay, BridgeError> {
         Self::connect_with_version(socket, route, PROTOCOL_VERSION)
     }
 
+    #[cfg(unix)]
     pub fn connect_with_version(
         socket: &Path,
         route: &str,
         version: u32,
     ) -> Result<Relay, BridgeError> {
-        let mut stream = UnixStream::connect(socket)?;
+        Self::connect_to(&Endpoint::Unix(socket.to_path_buf()), route, version)
+    }
+
+    /// Connect to a hub wherever it listens and complete the handshake.
+    pub fn connect_to(
+        endpoint: &Endpoint,
+        route: &str,
+        version: u32,
+    ) -> Result<Relay, BridgeError> {
+        let mut stream = endpoint.connect()?;
         let peer_pid = listener_pid(&stream);
         stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
         let peer = Peer::new(stream.try_clone()?);
@@ -885,9 +923,11 @@ impl Drop for Relay {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::{os::unix::net::UnixListener, path::PathBuf};
 
     #[derive(Default)]
     struct Recorder {
@@ -905,6 +945,7 @@ mod tests {
         fn close(&self, _instance: &str, _page_id: &str) {}
     }
 
+    #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("limpid-hub-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -926,13 +967,14 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn should_accept_pages_from_logins_with_different_routes_when_serving_a_handed_over_listener() {
         let dir = scratch("handed");
         let path = dir.join("hub.sock");
         let listener = UnixListener::bind(&path).unwrap();
         let sink = Arc::new(Recorder::default());
-        let hub = Hub::from_listener(listener, &path, sink.clone());
+        let hub = Hub::from_listener(listener, &path, sink.clone()).unwrap();
         let first = Relay::connect(&path, "route-a").unwrap();
         let second = Relay::connect(&path, "route-b").unwrap();
         first.open(page("route-a", "i-1")).unwrap();
@@ -948,12 +990,13 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn should_refuse_an_open_for_another_route_when_the_hub_serves_many_logins() {
         let dir = scratch("mismatch");
         let path = dir.join("hub.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        let _hub = Hub::from_listener(listener, &path, Arc::new(Recorder::default()));
+        let _hub = Hub::from_listener(listener, &path, Arc::new(Recorder::default())).unwrap();
         let relay = Relay::connect(&path, "route-a").unwrap();
         match relay.open(page("route-b", "i-1")) {
             Err(BridgeError::Remote {
@@ -965,6 +1008,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn should_remove_its_socket_on_shutdown_when_the_hub_bound_it_itself() {
         let dir = scratch("owned");
@@ -984,5 +1028,73 @@ mod tests {
         let relay = Relay::connect(&path, "r").unwrap();
         assert_eq!(relay.peer_pid(), Some(std::process::id() as i32));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn loopback_hub(sink: Arc<Recorder>) -> Hub {
+        Hub::bind_loopback("127.0.0.1:0".parse().unwrap(), sink).unwrap()
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn should_open_save_and_close_a_page_when_the_hub_listens_on_loopback_tcp() {
+        let sink = Arc::new(Recorder::default());
+        let hub = loopback_hub(sink.clone());
+        assert!(matches!(hub.endpoint(), Endpoint::Tcp(address) if address.ip().is_loopback()));
+        let relay = Relay::connect_to(hub.endpoint(), "route-a", PROTOCOL_VERSION).unwrap();
+        relay.open(page("route-a", "i-1")).unwrap();
+        assert_eq!(hub.route_of("i-1").as_deref(), Some("route-a"));
+        let answering = std::thread::spawn(move || {
+            let request = relay.next_request(Duration::from_secs(5)).unwrap();
+            assert!(matches!(request.body, Body::Save { revision: 1, .. }));
+            relay.ack(&request, Some(1)).unwrap();
+            relay
+        });
+        let saved = hub.save("i-1", "p", 1, serde_json::json!({})).unwrap();
+        assert_eq!(saved, Some(1));
+        let relay = answering.join().unwrap();
+        relay.disconnect();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while hub.route_of("i-1").is_some() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            hub.route_of("i-1"),
+            None,
+            "a lost connection unbinds its pages"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn should_refuse_another_version_when_the_hub_listens_on_loopback_tcp() {
+        let hub = loopback_hub(Arc::new(Recorder::default()));
+        match Relay::connect_to(hub.endpoint(), "r", PROTOCOL_VERSION + 1) {
+            Err(BridgeError::Remote {
+                code: ErrorCode::IncompatibleVersion,
+                ..
+            }) => {}
+            Err(other) => panic!("expected a version refusal, got {other:?}"),
+            Ok(_) => panic!("expected a version refusal, got a relay"),
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    #[test]
+    fn should_serve_no_tcp_connection_when_the_system_cannot_name_its_owner() {
+        let hub = loopback_hub(Arc::new(Recorder::default()));
+        assert!(Relay::connect_to(hub.endpoint(), "r", PROTOCOL_VERSION).is_err());
+    }
+
+    #[test]
+    fn should_stop_accepting_when_a_loopback_hub_shuts_down() {
+        let hub = loopback_hub(Arc::new(Recorder::default()));
+        let endpoint = hub.endpoint().clone();
+        hub.shutdown();
+        drop(hub);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while endpoint.connect().is_ok() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(endpoint.connect().is_err(), "the port is closed");
     }
 }

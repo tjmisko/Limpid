@@ -32,6 +32,8 @@ use winit::{
     keyboard::{Key, ModifiersState, NamedKey},
 };
 
+limpid_testkit::stub!();
+
 #[derive(Default)]
 struct Script {
     opened: Vec<(String, BoxKind)>,
@@ -105,7 +107,7 @@ fn use_scratch_clipboard() {
             std::process::id()
         ));
         limpid_platform::clipboard::configure(limpid_platform::clipboard::Commands {
-            copy: format!("cat > '{}'", file.display()),
+            copy: stub(&format!("cat={}", file.display())).shell_line(),
             paste: format!("cat '{}'", file.display()),
         });
     });
@@ -240,7 +242,7 @@ fn edit_only_pages_review_export_and_submit_the_diff_as_an_edit() {
         let dir =
             std::env::temp_dir().join(format!("limpid-feedback-it-{}-{name}", std::process::id()));
         let output = dir.join("submitted.txt");
-        let config = format!("[reply]\ncommand = \"cat > '{}'\"\n", output.display());
+        let config = stub_reply_settings(&format!("cat={}", output.display()));
         let mut world = world_from(
             &name,
             "original wording\n\nuntouched\n",
@@ -308,7 +310,7 @@ fn edit_only_pages_review_export_and_submit_the_diff_as_an_edit() {
 fn undoing_a_block_edit_removes_its_diff_before_sending() {
     let dir = scratch("undo-block");
     let output = dir.join("submitted.txt");
-    let config = format!("[reply]\ncommand = \"cat > '{}'\"\n", output.display());
+    let config = stub_reply_settings(&format!("cat={}", output.display()));
     let mut world = world_from(
         "undo-block-page",
         "original wording\n\nuntouched\n",
@@ -731,7 +733,7 @@ fn should_treat_a_digit_as_a_count_when_the_question_has_no_options() {
 #[test]
 fn should_refuse_q_with_a_pending_reply_and_send_once_after_w() {
     let delivered = scratch("quit-send").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("quit-send", false, &settings, None);
     world.field(1);
     world.press("1");
@@ -757,7 +759,7 @@ fn should_refuse_q_with_a_pending_reply_and_send_once_after_w() {
 #[test]
 fn should_save_and_send_when_the_window_close_button_is_used() {
     let delivered = scratch("close-send").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("close-send", false, &settings, None);
     world.field(1);
     world.press("2");
@@ -773,7 +775,7 @@ fn should_save_and_send_when_the_window_close_button_is_used() {
 #[test]
 fn should_write_the_open_box_before_sending_on_window_close() {
     let delivered = scratch("close-box").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("close-box", false, &settings, None);
     world.field(1);
     world.press("enter");
@@ -815,7 +817,7 @@ fn should_write_the_sidecar_when_the_page_saves_with_w() {
     // Deliver to a file, not the default command, which needs a display
     // for the clipboard.
     let delivered = scratch("save-delivered").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("save", false, &settings, None);
     world.field(1);
     world.press("1");
@@ -850,7 +852,7 @@ fn should_write_the_reply_into_the_file_when_the_page_is_a_markdown_file() {
 #[test]
 fn should_deliver_and_close_when_writing_and_quitting() {
     let delivered = scratch("delivered-out").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("send", false, &settings, None);
     world.field(1);
     world.press("1");
@@ -899,7 +901,7 @@ fn should_close_after_wq_when_there_is_no_feedback_to_send() {
 #[test]
 fn should_review_the_message_and_send_it_on_ctrl_enter_when_s_is_pressed() {
     let delivered = scratch("review-out").join("message.txt");
-    let settings = format!("[reply]\ncommand = \"cat > '{}'\"\n", delivered.display());
+    let settings = stub_reply_settings(&format!("cat={}", delivered.display()));
     let mut world = world("review", false, &settings, None);
     world.press("shift+s");
     assert!(!world.page.review_open(), "nothing to review yet");

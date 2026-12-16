@@ -239,7 +239,7 @@ pub enum FileEdit {
 
 impl FileRevision {
     pub fn open(path: &Path) -> Result<Self, std::io::Error> {
-        let path = fs::canonicalize(path)?;
+        let path = limpid_platform::files::canonical(path)?;
         Ok(Self {
             source: fs::read(&path)?,
             path,
@@ -1093,8 +1093,8 @@ pub fn deliver_with_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use std::os::unix::net::UnixListener;
+
+    limpid_testkit::stub!();
 
     #[test]
     fn should_percent_encode_spaces_brackets_and_unicode_when_building_a_file_url() {
@@ -1476,7 +1476,7 @@ mod tests {
     fn reply_does_not_wait_for_background_stderr_to_close() {
         let start = std::time::Instant::now();
         deliver_reply(
-            "cat >/dev/null; sleep 5 & exit 0",
+            &stub("drain;linger=5;exit=0").shell_line(),
             "reply",
             "pi",
             None,
@@ -1489,7 +1489,8 @@ mod tests {
     #[test]
     fn reply_errors_preserve_non_utf8_stderr() {
         let error = deliver_reply(
-            "cat >/dev/null; printf 'bad \\377 error' >&2; exit 7",
+            // "bad \xff error"
+            &stub("drain;errhex=62616420ff206572726f72;exit=7").shell_line(),
             "reply",
             "pi",
             None,
@@ -1501,13 +1502,12 @@ mod tests {
         assert!(message.contains("bad \u{fffd} error"), "{message}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_put_its_own_directory_first_on_path_when_running_the_reply_command() {
         let dir = std::env::temp_dir().join(format!("limpid-send-path-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let seen = dir.join("path");
-        let command = format!("cat >/dev/null; printf '%s' \"$PATH\" > {}", seen.display());
+        let command = stub(&format!("drain;env={}|PATH", seen.display())).shell_line();
         deliver_reply(&command, "reply", "pi", None, None).unwrap();
         let own = std::env::current_exe().unwrap();
         let own = own.parent().unwrap();
@@ -1544,11 +1544,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let message_path = dir.join("message");
         let context_path = dir.join("context");
-        let command = format!(
-            "cat > {}; printf '%s|%s|%s' \"$LIMPID_AGENT\" \"$LIMPID_SESSION\" \"$LIMPID_SOURCE\" > {}",
+        let command = stub(&format!(
+            "cat={};env={}|LIMPID_AGENT|LIMPID_SESSION|LIMPID_SOURCE",
             message_path.display(),
             context_path.display()
-        );
+        ))
+        .shell_line();
         deliver_reply(
             &command,
             "q1: SQLite",
@@ -1560,7 +1561,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&message_path).unwrap(), "q1: SQLite");
         assert_eq!(
             fs::read_to_string(&context_path).unwrap(),
-            "pi|session-42|/tmp/turn.jsonl"
+            "pi\nsession-42\n/tmp/turn.jsonl"
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1610,11 +1611,12 @@ mod tests {
         let review = compose_review(&request, "Design decision").unwrap();
         assert!(review.contains("Use SQLite"));
         assert!(review.contains("Check size"));
-        let command = format!(
-            "cat > '{}'; printf '%s\\n' \"$LIMPID_AGENT\" \"$LIMPID_SESSION\" \"$LIMPID_SOURCE\" > '{}'",
+        let command = stub(&format!(
+            "cat={};env={}|LIMPID_AGENT|LIMPID_SESSION|LIMPID_SOURCE",
             delivered.display(),
             context.display()
-        );
+        ))
+        .shell_line();
         deliver_with_command(&request, &review, &command).unwrap();
         assert_eq!(fs::read_to_string(&delivered).unwrap(), review);
         assert_eq!(
@@ -1631,11 +1633,10 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn deliver_or_wake_prefers_the_socket_then_falls_back() {
         use std::{
-            io::{BufRead, BufReader, Write},
+            io::Write,
             sync::{Arc, Mutex},
         };
         let directory = std::env::temp_dir().join(format!(
@@ -1648,7 +1649,7 @@ mod tests {
         fs::write(&page, "# Answer\n").unwrap();
         let meta = directory.join("agent.meta.json");
         let delivered = directory.join("delivered.txt");
-        let command = format!("cat > '{}'", delivered.display());
+        let command = stub(&format!("cat={}", delivered.display())).shell_line();
         let request = FeedbackPage {
             path: page.clone(),
             source: None,
@@ -1656,15 +1657,12 @@ mod tests {
         };
 
         let socket = directory.join("wake.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = limpid_platform::ipc::bind(&socket).unwrap();
         let captured = Arc::new(Mutex::new(String::new()));
         let captured_server = captured.clone();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut line)
-                .unwrap();
+            let mut stream = listener.accept().unwrap();
+            let line = limpid_testkit::read_line(&mut stream);
             *captured_server.lock().unwrap() = line;
             stream.write_all(b"{\"ok\":true}\n").unwrap();
         });
@@ -1703,19 +1701,15 @@ mod tests {
 
     /// An agent page as the native viewer opens it: `agent.md` beside its
     /// meta and a replies sidecar holding one answer.
-    #[cfg(unix)]
     struct DeliveryFixture {
         directory: PathBuf,
         request: FeedbackPage,
         delivered: PathBuf,
     }
 
-    #[cfg(unix)]
     impl DeliveryFixture {
         fn new(name: &str) -> Self {
-            // Under `/tmp`, not `temp_dir()`: a socket path must stay shorter
-            // than `SUN_LEN`, and the macOS temporary directory uses half of it.
-            let directory = Path::new("/tmp").join(format!(
+            let directory = limpid_testkit::socket_root().join(format!(
                 "limpid-delivery-{name}-{}-{:?}",
                 std::process::id(),
                 std::thread::current().id()
@@ -1748,7 +1742,7 @@ mod tests {
         }
 
         fn working_command(&self) -> String {
-            format!("cat > '{}'", self.delivered.display())
+            stub(&format!("cat={}", self.delivered.display())).shell_line()
         }
 
         fn socket(&self) -> PathBuf {
@@ -1780,7 +1774,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     impl Drop for DeliveryFixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.directory);
@@ -1789,19 +1782,14 @@ mod tests {
 
     /// A feedback listener that reads one frame and answers `reply`, or
     /// closes without answering when `reply` is `None`.
-    #[cfg(unix)]
     fn fake_feedback_listener(
         socket: &Path,
         reply: Option<&'static [u8]>,
     ) -> std::thread::JoinHandle<String> {
-        use std::io::{BufRead, BufReader};
-        let listener = UnixListener::bind(socket).unwrap();
+        let listener = limpid_platform::ipc::bind(socket).unwrap();
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut line = String::new();
-            BufReader::new(stream.try_clone().unwrap())
-                .read_line(&mut line)
-                .unwrap();
+            let mut stream = listener.accept().unwrap();
+            let line = limpid_testkit::read_line(&mut stream);
             if let Some(reply) = reply {
                 stream.write_all(reply).unwrap();
             }
@@ -1809,7 +1797,6 @@ mod tests {
         })
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_deliver_via_socket_and_record_it_when_the_listener_accepts() {
         let fixture = DeliveryFixture::new("accepted").with_socket();
@@ -1830,7 +1817,6 @@ mod tests {
         assert!(!feedback_changed(&fixture.request).unwrap());
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_fall_back_to_the_reply_command_when_the_socket_outcome_is_not_accepted() {
         let cases: [(&str, Option<&'static [u8]>, &str); 3] = [
@@ -1868,13 +1854,12 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_report_via_none_with_both_errors_when_socket_and_reply_command_fail() {
         let fixture = DeliveryFixture::new("both-fail").with_socket();
 
         // Reading stdin first keeps the write from racing the exit (EPIPE).
-        let report = fixture.attempt("cat > /dev/null; echo command failed >&2; exit 3");
+        let report = fixture.attempt(&stub("drain;err=command failed;exit=3").shell_line());
 
         assert_eq!(report.via, DeliveryVia::None);
         assert!(matches!(
@@ -1887,7 +1872,6 @@ mod tests {
         assert!(feedback_changed(&fixture.request).unwrap());
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_report_absent_socket_and_use_the_reply_command_when_the_page_has_no_socket() {
         let fixture = DeliveryFixture::new("no-socket");
@@ -1899,7 +1883,6 @@ mod tests {
         assert!(fixture.delivered.exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_skip_the_attempt_when_the_feedback_was_already_delivered() {
         let fixture = DeliveryFixture::new("unchanged");
@@ -1916,7 +1899,6 @@ mod tests {
         assert_eq!(again, CheckedDelivery::Unchanged);
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_append_one_log_line_per_attempt_with_via_and_socket_outcome() {
         let fixture = DeliveryFixture::new("logged").with_socket();

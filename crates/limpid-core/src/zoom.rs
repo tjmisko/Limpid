@@ -26,13 +26,13 @@ pub fn file_key(paths: &Paths, path: &Path, mode: Mode) -> Option<PathBuf> {
     if mode != Mode::File {
         return None;
     }
-    let canonical = path.canonicalize().ok()?;
+    let canonical = limpid_platform::files::canonical(path).ok()?;
     let text = canonical.to_str()?;
     if text.contains(['\t', '\n', '\r']) {
         return None;
     }
     if let Some(cache) = paths.cache_dir() {
-        let cache = cache.canonicalize().unwrap_or(cache);
+        let cache = limpid_platform::files::canonical(&cache).unwrap_or(cache);
         if canonical.starts_with(cache) {
             return None;
         }
@@ -393,7 +393,7 @@ mod tests {
     fn should_key_the_canonical_path_when_a_normal_file_is_opened() {
         let (dir, paths, page) = keyed("key");
         let key = file_key(&paths, &page, Mode::File);
-        assert_eq!(key, Some(page.canonicalize().unwrap()));
+        assert_eq!(key, Some(limpid_platform::files::canonical(&page).unwrap()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -425,6 +425,12 @@ mod tests {
         let (dir, paths, _) = keyed("tab");
         for name in ["a\tb.md", "a\nb.md"] {
             let odd = dir.join(name);
+            if cfg!(windows) {
+                // Windows cannot hold such a name, so there is no file to key.
+                eprintln!("skipped {name:?}: Windows file names cannot hold control characters");
+                assert_eq!(file_key(&paths, &odd, Mode::File), None, "{name:?}");
+                continue;
+            }
             std::fs::write(&odd, "x").unwrap();
             assert_eq!(file_key(&paths, &odd, Mode::File), None, "{name:?}");
         }

@@ -190,14 +190,14 @@ impl Places {
 /// The `limpid-core` installed beside this program, links followed.
 fn limpid_core() -> Result<PathBuf, String> {
     let own = std::env::current_exe().map_err(|error| format!("cannot find limpid: {error}"))?;
-    let beside = own.with_file_name("limpid-core");
+    let beside = own.with_file_name(format!("limpid-core{}", std::env::consts::EXE_SUFFIX));
     let missing = || {
         format!(
             "limpid-core was not found at {}, so there is nothing for Codex to run. Install Limpid again",
             beside.display()
         )
     };
-    let core = fs::canonicalize(&beside).map_err(|_| missing())?;
+    let core = limpid_platform::files::canonical(&beside).map_err(|_| missing())?;
     if !limpid_platform::files::is_executable(&core) {
         return Err(missing());
     }
@@ -210,16 +210,10 @@ fn hook_command(limpid_core: &Path) -> Result<String, String> {
         "{} has a name that is not valid text, so it cannot be written into Codex's hooks",
         limpid_core.display()
     ))?;
-    Ok(format!("{} {HOOK_ARGUMENT}", shell_quoted(path)))
-}
-
-/// `text` as one word of a POSIX shell command.
-fn shell_quoted(text: &str) -> String {
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte);
-    if !text.is_empty() && text.bytes().all(plain) {
-        return text.to_owned();
-    }
-    format!("'{}'", text.replace('\'', "'\\''"))
+    Ok(format!(
+        "{} {HOOK_ARGUMENT}",
+        limpid_platform::launch::shell_word(path)
+    ))
 }
 
 fn handler(command: &str) -> Value {
@@ -535,18 +529,16 @@ mod tests {
     }
 
     #[test]
-    fn should_quote_the_path_only_when_a_shell_would_split_it() {
+    fn should_leave_a_plain_path_unquoted_in_the_hook_command() {
+        let core = if cfg!(windows) {
+            r"C:\Users\someone\.local\bin\limpid-core.exe"
+        } else {
+            "/home/someone/.local/bin/limpid-core"
+        };
         assert_eq!(
-            shell_quoted("/usr/local/bin/limpid-core"),
-            "/usr/local/bin/limpid-core"
+            hook_command(Path::new(core)).unwrap(),
+            format!("{core} codex-hook")
         );
-        assert_eq!(
-            shell_quoted("/my tools/limpid-core"),
-            "'/my tools/limpid-core'"
-        );
-        assert_eq!(shell_quoted("/it's/$HOME/a\"b"), "'/it'\\''s/$HOME/a\"b'");
-        assert_eq!(shell_quoted("/café/limpid-core"), "'/café/limpid-core'");
-        assert_eq!(shell_quoted(""), "''");
     }
 
     #[test]

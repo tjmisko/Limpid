@@ -1209,6 +1209,7 @@ dependencies = [
  "limpid-bridge",
  "limpid-platform",
  "limpid-shared",
+ "limpid-testkit",
  "serde_json",
 ]
 
@@ -1220,6 +1221,7 @@ dependencies = [
  "libc",
  "limpid-platform",
  "limpid-shared",
+ "limpid-testkit",
  "serde",
  "serde_json",
 ]
@@ -1234,6 +1236,7 @@ dependencies = [
  "limpid-bridge",
  "limpid-platform",
  "limpid-shared",
+ "limpid-testkit",
  "mitex",
  "pulldown-cmark",
  "rquickjs",
@@ -1257,8 +1260,11 @@ dependencies = [
 name = "limpid-platform"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "interprocess",
  "libc",
+ "limpid-testkit",
+ "signal-hook",
  "windows-sys 0.61.2",
 ]
 
@@ -1274,22 +1280,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "limpid-testkit"
+version = "0.1.0"
+
+[[package]]
 name = "limpid-view"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "fontdb 0.23.0",
  "image",
- "libc",
  "limpid-bridge",
  "limpid-core",
  "limpid-platform",
+ "limpid-testkit",
  "limpid-view",
  "png 0.17.16",
  "resvg",
  "rmpv",
  "serde_json",
- "signal-hook",
  "softbuffer",
  "tiny-skia",
  "unicode-segmentation",

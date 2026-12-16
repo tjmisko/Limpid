@@ -48,10 +48,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build -p limpid-core -p limpid -p limpid-view
-        # Only the named-pipe listener's tests run here. With the whole suite,
-        # 54 tests fail and 3 hang on Windows (they assume sh, Unix paths or
-        # file modes); see issue #10. Until someone
-        # with a Windows machine sorts them, this job proves that Windows
-        # builds and that the listener works.
-      - run: cargo test -p limpid-core --test listen_pipe
+      - run: cargo build --workspace
+        # Every failure reported; a hung test ends the job at the timeout,
+        # not at GitHub's six hours. `cargo nextest run` with
+        # .config/nextest.toml kills a single hung test instead.
+      - run: cargo test --workspace --no-fail-fast
+        timeout-minutes: 45
+
+  # The three programs as a Windows user builds them: MSVC, release, locked.
+  # After the tests, so only one Windows runner works at a time.
+  windows-release:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p limpid -p limpid-core -p limpid-view
+      - run: target/release/limpid.exe --help
+        shell: bash
+
+  # Type-check the whole workspace for Windows from Linux; warnings fail.
+  windows-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+      - run: scripts/check-windows

@@ -11,7 +11,7 @@ use std::path::Path;
 /// What the bar says: the directory in the muted colour, then the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathLabel {
-    /// Everything up to and including the last `/`.
+    /// Everything up to and including the last separator.
     pub dir: String,
     pub name: String,
     /// What an agent page is called, shown ahead of its path.
@@ -59,7 +59,7 @@ impl PathLabel {
                 .unwrap_or_else(|_| path.to_path_buf())
         };
         let text = limpid_core::file_refs::absolute_label(&absolute, home);
-        let split = text.rfind('/').map_or(0, |at| at + 1);
+        let split = text.rfind(std::path::is_separator).map_or(0, |at| at + 1);
         Self {
             dir: visible(&text[..split]),
             name: visible(&text[split..]),
@@ -164,10 +164,20 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+
+    /// A path written the Unix way, as this platform writes it: on Windows
+    /// `/` becomes `\` and an absolute path gets a drive, `C:`.
+    fn native(path: &str) -> String {
+        if !cfg!(windows) {
+            return path.to_owned();
+        }
+        let drive = if path.starts_with('/') { "C:" } else { "" };
+        format!("{drive}{}", path.replace('/', "\\"))
+    }
 
     fn label(path: &str, home: Option<&str>) -> PathLabel {
-        PathLabel::of_file(Path::new(path), home.map(Path::new))
+        let home = home.map(native);
+        PathLabel::of_file(Path::new(&native(path)), home.as_deref().map(Path::new))
     }
 
     #[test]
@@ -175,35 +185,59 @@ mod tests {
         let label = label("/home/me/notes/plan.md", Some("/home/me"));
         assert_eq!(
             (label.dir.as_str(), label.name.as_str()),
-            ("~/notes/", "plan.md")
+            (native("~/notes/").as_str(), "plan.md")
         );
     }
 
     #[test]
     fn should_show_the_whole_path_when_the_file_is_outside_home() {
         let label = label("/srv/notes/plan.md", Some("/home/me"));
-        assert_eq!(label.dir, "/srv/notes/");
+        assert_eq!(label.dir, native("/srv/notes/"));
         assert_eq!(label.name, "plan.md");
         let near = self::label("/home/mean/plan.md", Some("/home/me"));
-        assert_eq!(near.dir, "/home/mean/", "a sibling of home is not under it");
+        assert_eq!(
+            near.dir,
+            native("/home/mean/"),
+            "a sibling of home is not under it"
+        );
     }
 
     #[test]
     fn should_show_no_home_prefix_when_no_home_is_known() {
-        assert_eq!(label("/home/me/a.md", None).dir, "/home/me/");
+        assert_eq!(label("/home/me/a.md", None).dir, native("/home/me/"));
     }
 
     #[test]
     fn should_have_an_empty_directory_part_when_the_file_is_at_the_root() {
         let label = label("/a.md", None);
-        assert_eq!((label.dir.as_str(), label.name.as_str()), ("/", "a.md"));
+        assert_eq!(
+            (label.dir.as_str(), label.name.as_str()),
+            (native("/").as_str(), "a.md")
+        );
     }
 
     #[test]
     fn should_make_a_relative_path_absolute_when_labelling() {
         let label = label("sub/a.md", None);
-        assert!(label.dir.starts_with('/'), "{}", label.dir);
-        assert!(label.dir.ends_with("/sub/"), "{}", label.dir);
+        assert!(Path::new(&label.dir).is_absolute(), "{}", label.dir);
+        let tail = "/sub/".replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert!(label.dir.ends_with(&tail), "{}", label.dir);
+        assert_eq!(label.name, "a.md");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn should_split_at_either_separator_when_the_path_is_a_share_or_mixed() {
+        let share = PathLabel::of_file(Path::new(r"\\server\share\dir\plan.md"), None);
+        assert_eq!(
+            (share.dir.as_str(), share.name.as_str()),
+            (r"\\server\share\dir\", "plan.md")
+        );
+        let mixed = PathLabel::of_file(Path::new(r"C:\notes/Zoë plan.md"), None);
+        assert_eq!(
+            (mixed.dir.as_str(), mixed.name.as_str()),
+            (r"C:\notes/", "Zoë plan.md")
+        );
     }
 
     #[test]
@@ -222,7 +256,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn should_show_a_path_that_is_not_utf8_with_replacement_characters() {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
         let path = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff\xfe/na\xc3me.md"));
         let label = PathLabel::of_file(&path, None);
         assert_eq!(label.dir, "/tmp/\u{fffd}\u{fffd}/");

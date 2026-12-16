@@ -1,3 +1,4 @@
+use limpid_platform::library;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -129,7 +130,7 @@ pub fn list(install_dir: &Path) -> Result<String, Box<dyn Error>> {
     let catalog = catalog()?;
     let mut output = String::new();
     for grammar in catalog.grammars {
-        let installed = install_dir.join(format!("{}.so", grammar.name)).is_file();
+        let installed = library_path(install_dir, &grammar.name).is_file();
         output.push_str(&format!(
             "{}\t{}\t{}\n",
             grammar.name,
@@ -157,14 +158,14 @@ fn checkout(url: &str, rev: &str, destination: &Path) -> Result<(), Box<dyn Erro
     if destination.exists() {
         fs::remove_dir_all(destination)?;
     }
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .args(["clone", "--filter=blob:none", "--no-checkout", url])
         .arg(destination))?;
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .arg("-C")
         .arg(destination)
         .args(["fetch", "--depth", "1", "origin", rev]))?;
-    run(Command::new("git")
+    run(limpid_platform::process::command("git")
         .arg("-C")
         .arg(destination)
         .args(["checkout", "--detach", rev]))?;
@@ -178,46 +179,23 @@ fn compile(grammar: &Grammar, root: &Path, destination: &Path) -> Result<(), Box
     if !parser.is_file() {
         return Err(format!("{} has no src/parser.c", grammar.name).into());
     }
-    let scanner_c = src.join("scanner.c");
-    let scanner_cpp = src.join("scanner.cc");
-    let output = destination.with_extension("so.tmp");
-    if scanner_cpp.is_file() {
-        let parser_obj = destination.with_extension("parser.o");
-        let scanner_obj = destination.with_extension("scanner.o");
-        run(Command::new("cc")
-            .args(["-O2", "-fPIC", "-c", "-I"])
-            .arg(&src)
-            .arg(&parser)
-            .arg("-o")
-            .arg(&parser_obj))?;
-        run(Command::new("c++")
-            .args(["-O2", "-fPIC", "-c", "-I"])
-            .arg(&src)
-            .arg(&scanner_cpp)
-            .arg("-o")
-            .arg(&scanner_obj))?;
-        run(Command::new("c++")
-            .arg("-shared")
-            .arg(&parser_obj)
-            .arg(&scanner_obj)
-            .arg("-o")
-            .arg(&output))?;
-        fs::remove_file(parser_obj)?;
-        fs::remove_file(scanner_obj)?;
-    } else {
-        let mut command = Command::new("cc");
-        command
-            .args(["-O2", "-fPIC", "-shared", "-I"])
-            .arg(&src)
-            .arg(&parser);
-        if scanner_c.is_file() {
-            command.arg(scanner_c);
+    let mut sources = vec![parser];
+    for scanner in ["scanner.cc", "scanner.c"] {
+        let scanner = src.join(scanner);
+        if scanner.is_file() {
+            sources.push(scanner);
+            break;
         }
-        command.arg("-o").arg(&output);
-        run(&mut command)?;
     }
+    let output = destination.with_extension(format!("{}.tmp", library::EXTENSION));
+    library::compile(&sources, &src, &output)?;
     fs::rename(output, destination)?;
     Ok(())
+}
+
+/// Where grammar `name` is installed in `install_dir`.
+pub fn library_path(install_dir: &Path, name: &str) -> PathBuf {
+    install_dir.join(format!("{name}.{}", library::EXTENSION))
 }
 
 pub fn sync(names: &[String], install_dir: &Path) -> Result<(), Box<dyn Error>> {
@@ -245,11 +223,7 @@ pub fn sync(names: &[String], install_dir: &Path) -> Result<(), Box<dyn Error>> 
     for grammar in &selected {
         let source = sources.join(&grammar.name);
         checkout(&grammar.git, &grammar.rev, &source)?;
-        compile(
-            grammar,
-            &source,
-            &install_dir.join(format!("{}.so", grammar.name)),
-        )?;
+        compile(grammar, &source, &library_path(install_dir, &grammar.name))?;
         let query_dir = install_dir.join(&grammar.name);
         fs::create_dir_all(&query_dir)?;
         for query in ["highlights.scm", "injections.scm"] {
@@ -268,7 +242,7 @@ pub fn sync(names: &[String], install_dir: &Path) -> Result<(), Box<dyn Error>> 
         .collect::<BTreeSet<_>>();
     for entry in fs::read_dir(install_dir)?.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) == Some("so")
+        if path.extension().and_then(|extension| extension.to_str()) == Some(library::EXTENSION)
             && path
                 .file_stem()
                 .and_then(|stem| stem.to_str())

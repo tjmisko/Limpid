@@ -32,7 +32,9 @@ const DARK_INK: u32 = 0xe8eeed;
 const LIGHT_INK: u32 = 0x20252a;
 
 fn cache_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("boxes-cache")
+    // One per process: a runner that starts a process per test (nextest)
+    // would otherwise have one test's setup delete another's cache.
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("boxes-cache-{}", std::process::id()))
 }
 
 fn walk_inlines(inlines: &[Inline], out: &mut Vec<(String, String, bool)>) {

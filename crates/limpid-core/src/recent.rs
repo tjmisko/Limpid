@@ -128,7 +128,7 @@ struct Entry {
 
 fn cache_dir(paths: &Paths) -> Option<PathBuf> {
     let dir = paths.cache_dir()?;
-    Some(dir.canonicalize().unwrap_or(dir))
+    Some(limpid_platform::files::canonical(&dir).unwrap_or(dir))
 }
 
 fn agent_page_key(cache: Option<&Path>, path: &Path) -> Option<PathBuf> {
@@ -227,7 +227,7 @@ fn use_now(paths: &Paths, path: &Path, wait: Duration) -> io::Result<Written> {
         return Ok(Written::Ignored);
     }
     let cache = cache_dir(paths);
-    let canonical = path.canonicalize()?;
+    let canonical = limpid_platform::files::canonical(path)?;
     let path = agent_page_key(cache.as_deref(), &canonical).unwrap_or(canonical);
     if !is_openable(&path) {
         return Ok(Written::Ignored);
@@ -329,7 +329,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("limpid-recent-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        limpid_platform::files::canonical(&dir).unwrap()
     }
 
     fn paths(dir: &Path) -> Paths {
@@ -344,7 +344,7 @@ mod tests {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "x").unwrap();
-        path.canonicalize().unwrap()
+        limpid_platform::files::canonical(&path).unwrap()
     }
 
     /// An agent page's two files in the cache dir; returns the `.md`.

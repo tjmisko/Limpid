@@ -1,7 +1,8 @@
 # Lifecycle events, wire v1
 
 `limpid-view` can tell other programs which pages its windows show. It sends
-each event as one unix datagram to every path in `[events] sockets`:
+each event as one message to every path in `[events] sockets`: a unix
+datagram, or on Windows one write to a message-mode named pipe.
 
 ```toml
 [events]
@@ -9,8 +10,16 @@ sockets = ["$XDG_RUNTIME_DIR/some-tool/events.sock"]
 ```
 
 The default is an empty list, so nothing is sent. A leading `~` or
-`$XDG_RUNTIME_DIR` in a path is expanded. Sends are non-blocking and errors are
-ignored. Nothing is sent on Windows.
+`$XDG_RUNTIME_DIR` in a path is expanded (on Windows the latter is `%TEMP%`).
+Sends do not wait and errors are ignored.
+
+On Windows a receiver listens on a named pipe created with
+`PIPE_TYPE_MESSAGE`. A path that starts with `\\.\pipe\` names the pipe
+itself; any other path stands for `\\.\pipe\limpid-` followed by the path's
+UTF-8 bytes in lower-case hex. Limpid connects once, writes each event with
+one write, and connects again when the pipe has gone. It does not write to a
+pipe another user owns. An event is dropped when nothing listens, when every
+pipe instance is busy, or when the receiver has not read for 50 ms.
 
 ## Format
 

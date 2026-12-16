@@ -23,7 +23,7 @@ use rmpv::Value;
 use rpc::{Incoming, Rpc, RpcError};
 use std::{
     io,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::{Duration, Instant},
 };
 
@@ -408,7 +408,7 @@ impl Editor {
 }
 
 fn start_process(config: &EditorConfig) -> Result<Process, EditorError> {
-    let mut command = Command::new(&config.command);
+    let mut command = limpid_platform::process::command(&config.command);
     command.arg("--embed").arg("-n");
     command.envs(config.env.iter().map(|(k, v)| (k, v)));
     if config.init == InitMode::Clean {
@@ -474,6 +474,7 @@ fn attach(rpc: &mut Rpc, config: &EditorConfig) -> Result<(), EditorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn nvim_available() -> bool {
         Command::new("nvim")

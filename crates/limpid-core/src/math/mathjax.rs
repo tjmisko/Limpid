@@ -4,7 +4,10 @@
 //!
 //! The bundle is compiled into the binary and evaluated once per backend; the
 //! engine is kept between `render` calls, so the single-formula retries that
-//! follow a failed batch do not pay for a second evaluation. MathJax reports
+//! follow a failed batch do not pay for a second evaluation. It lives on a
+//! thread of its own with a stack of a known size, [`WORKER_STACK_BYTES`]:
+//! the thread that renders may be a 1 MiB Windows main thread or a 2 MiB
+//! test thread, and MSVC's frames need more than either for mhchem. MathJax reports
 //! sizes in `ex`. One `ex` is `EX_PER_EM` of the font size, which is 8.5 px at
 //! the default 17 px (`view.font_size`), and the SVG is rewritten to px. The
 //! baseline is the distance from the top of the SVG to the text baseline,
@@ -18,7 +21,8 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -37,10 +41,12 @@ pub const DEFAULT_FONT_SIZE_PX: f32 = crate::settings::DEFAULT_FONT_SIZE as f32;
 /// Heap limit of the JavaScript engine.
 const MEMORY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 
-/// Stack limit of the JavaScript engine, below the 2 MiB of a test thread so
-/// deep TeX nesting hits this and fails
-/// the formula instead of the process.
-const STACK_LIMIT_BYTES: usize = 1024 * 1024;
+/// Stack limit of the JavaScript engine, half the stack of its thread, so
+/// deep TeX nesting hits this and fails the formula instead of the process.
+const STACK_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+
+/// The stack of the thread the engine runs on.
+const WORKER_STACK_BYTES: usize = 2 * STACK_LIMIT_BYTES;
 
 struct Engine {
     // The runtime must outlive the context.
@@ -52,7 +58,70 @@ struct Engine {
 pub struct MathJaxBackend {
     ex_px: f32,
     timeout: Duration,
-    engine: RefCell<Option<Engine>>,
+    worker: RefCell<Option<Worker>>,
+    /// How many times an engine was started, for the reuse test.
+    engines_started: Arc<AtomicUsize>,
+}
+
+/// One formula for the engine's thread to typeset, and where to answer.
+struct Job {
+    latex: String,
+    display: bool,
+    deadline: Instant,
+    reply: mpsc::Sender<Result<Typeset, BackendError>>,
+}
+
+/// The engine's thread. It starts the engine on its first job and keeps it;
+/// it ends when the backend drops the sender.
+struct Worker {
+    jobs: mpsc::Sender<Job>,
+}
+
+impl Worker {
+    fn start(timeout: Duration, engines_started: Arc<AtomicUsize>) -> Result<Self, BackendError> {
+        let (jobs, inbox) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("mathjax".into())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(move || {
+                let mut engine: Option<Engine> = None;
+                for job in inbox {
+                    if engine.is_none() {
+                        match MathJaxBackend::start_engine() {
+                            Ok(started) => {
+                                engines_started.fetch_add(1, Ordering::Relaxed);
+                                engine = Some(started);
+                            }
+                            Err(error) => {
+                                let _ = job.reply.send(Err(error));
+                                continue;
+                            }
+                        }
+                    }
+                    let Some(engine) = engine.as_ref() else {
+                        continue;
+                    };
+                    let typeset = typeset(engine, &job.latex, job.display, job.deadline, timeout);
+                    let _ = job.reply.send(typeset);
+                }
+            })
+            .map_err(|error| BackendError(format!("cannot start the MathJax thread: {error}")))?;
+        Ok(Self { jobs })
+    }
+
+    fn typeset(&self, formula: &Formula, deadline: Instant) -> Result<Typeset, BackendError> {
+        let gone = || BackendError("the MathJax engine stopped".into());
+        let (reply, answer) = mpsc::channel();
+        self.jobs
+            .send(Job {
+                latex: formula.latex.clone(),
+                display: formula.display,
+                deadline,
+                reply,
+            })
+            .map_err(|_| gone())?;
+        answer.recv().map_err(|_| gone())?
+    }
 }
 
 impl MathJaxBackend {
@@ -68,7 +137,8 @@ impl MathJaxBackend {
         Self {
             ex_px: font_size * EX_PER_EM,
             timeout: settings.timeout(),
-            engine: RefCell::new(None),
+            worker: RefCell::new(None),
+            engines_started: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -96,38 +166,6 @@ impl MathJaxBackend {
             expired,
         })
     }
-
-    fn typeset(
-        &self,
-        engine: &Engine,
-        formula: &Formula,
-        deadline: Instant,
-    ) -> Result<Typeset, BackendError> {
-        engine.expired.store(false, Ordering::Relaxed);
-        let watchdog = Watchdog::start(Arc::clone(&engine.expired), deadline);
-        let reply = engine.context.with(|ctx| {
-            let function: Function = ctx
-                .globals()
-                .get(ENTRY_POINT)
-                .map_err(|error| describe(&ctx, error))?;
-            function
-                .call::<_, String>((formula.latex.as_str(), formula.display))
-                .map_err(|error| describe(&ctx, error))
-        });
-        let timed_out = watchdog.finish();
-        let reply = reply.map_err(|reason| {
-            if timed_out {
-                BackendError(format!(
-                    "MathJax timed out after {} s on {:?}",
-                    self.timeout.as_secs(),
-                    formula.latex
-                ))
-            } else {
-                BackendError(format!("MathJax failed on {:?}: {reason}", formula.latex))
-            }
-        })?;
-        parse_reply(&reply, &formula.latex)
-    }
 }
 
 impl Backend for MathJaxBackend {
@@ -141,17 +179,20 @@ impl Backend for MathJaxBackend {
     }
 
     fn render(&self, batch: &[&Formula], out: &Path) -> Result<Vec<Rendered>, BackendError> {
-        let mut slot = self.engine.borrow_mut();
+        let mut slot = self.worker.borrow_mut();
         if slot.is_none() {
-            *slot = Some(Self::start_engine()?);
+            *slot = Some(Worker::start(
+                self.timeout,
+                Arc::clone(&self.engines_started),
+            )?);
         }
-        let Some(engine) = slot.as_ref() else {
+        let Some(worker) = slot.as_ref() else {
             return Err(BackendError("the MathJax engine did not start".into()));
         };
         let deadline = Instant::now() + self.timeout;
         let mut results = Vec::with_capacity(batch.len());
         for formula in batch {
-            let typeset = self.typeset(engine, formula, deadline)?;
+            let typeset = worker.typeset(formula, deadline)?;
             let svg_text = svg_in_px(&typeset.svg, &typeset, self.ex_px).ok_or_else(|| {
                 BackendError(format!("MathJax returned no <svg> for {:?}", formula.latex))
             })?;
@@ -168,6 +209,39 @@ impl Backend for MathJaxBackend {
         }
         Ok(results)
     }
+}
+
+/// Typeset one formula on the engine's thread; `deadline` ends the batch.
+fn typeset(
+    engine: &Engine,
+    latex: &str,
+    display: bool,
+    deadline: Instant,
+    timeout: Duration,
+) -> Result<Typeset, BackendError> {
+    engine.expired.store(false, Ordering::Relaxed);
+    let watchdog = Watchdog::start(Arc::clone(&engine.expired), deadline);
+    let reply = engine.context.with(|ctx| {
+        let function: Function = ctx
+            .globals()
+            .get(ENTRY_POINT)
+            .map_err(|error| describe(&ctx, error))?;
+        function
+            .call::<_, String>((latex, display))
+            .map_err(|error| describe(&ctx, error))
+    });
+    let timed_out = watchdog.finish();
+    let reply = reply.map_err(|reason| {
+        if timed_out {
+            BackendError(format!(
+                "MathJax timed out after {} s on {latex:?}",
+                timeout.as_secs()
+            ))
+        } else {
+            BackendError(format!("MathJax failed on {latex:?}: {reason}"))
+        }
+    })?;
+    parse_reply(&reply, latex)
 }
 
 /// Flips `expired` once `deadline` passes, unless finished first.
@@ -573,9 +647,8 @@ mod tests {
         let backend = backend();
         let x = formula("x", false);
         backend.render(&[&x], &dir).unwrap();
-        assert!(backend.engine.borrow().is_some());
         backend.render(&[&x], &dir).unwrap();
-        assert!(backend.engine.borrow().is_some());
+        assert_eq!(backend.engines_started.load(Ordering::Relaxed), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

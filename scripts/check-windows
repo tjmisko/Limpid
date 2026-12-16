@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Type-check the whole workspace for Windows from Linux, warnings as errors.
+# Needs the rustup target and mingw-w64 (gcc-mingw-w64-x86-64) installed.
+set -euo pipefail
+unset CDPATH
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+RUSTFLAGS="-D warnings ${RUSTFLAGS:-}" \
+  exec cargo check --workspace --all-targets --target x86_64-pc-windows-gnu

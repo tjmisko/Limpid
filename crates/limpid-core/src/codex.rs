@@ -307,7 +307,9 @@ mod tests {
                 format!("{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"{cwd}\"}}}}\n"),
             )
             .unwrap();
-            let file = fs::File::open(path).unwrap();
+            // Opened for writing: Windows refuses to set times through a
+            // read-only handle.
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
             file.set_times(
                 fs::FileTimes::new()
                     .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(modified)),

@@ -143,7 +143,7 @@ impl Backend for LatexBackend {
                 work.join(format!("{JOB}.tex")),
                 build_document_with_widths(batch, &line_widths),
             )?;
-            let mut compile = Command::new(&tools.engine_path);
+            let mut compile = limpid_platform::process::command(&tools.engine_path);
             compile.args([
                 "-interaction=nonstopmode",
                 "-halt-on-error",
@@ -219,7 +219,7 @@ impl LatexBackend {
                 // pdftocairo writes a single page per run.
                 let mut pages = Vec::with_capacity(expected);
                 for page in 1..=expected {
-                    let mut command = Command::new(&tools.svg_path);
+                    let mut command = limpid_platform::process::command(&tools.svg_path);
                     command.args([
                         "-svg",
                         "-f",
@@ -241,7 +241,7 @@ impl LatexBackend {
                 // One page past the end must not exist, or pages and formulas
                 // would be misaligned.
                 let extra = expected + 1;
-                let mut probe = Command::new(&tools.svg_path);
+                let mut probe = limpid_platform::process::command(&tools.svg_path);
                 probe.args([
                     "-svg",
                     "-f",
@@ -260,7 +260,7 @@ impl LatexBackend {
                 Ok(pages)
             }
             SvgTool::Dvisvgm => {
-                let mut command = Command::new(&tools.svg_path);
+                let mut command = limpid_platform::process::command(&tools.svg_path);
                 command.args(["--page=1-", "--exact-bbox", "--output=page-%p.svg"]);
                 if tools.engine == Engine::Pdflatex {
                     command.arg("--pdf");
@@ -479,7 +479,7 @@ impl LatexBackend {
         let Some(pdftoppm) = find_binary("pdftoppm", self.path.as_deref()) else {
             return spans;
         };
-        let mut command = Command::new(pdftoppm);
+        let mut command = limpid_platform::process::command(pdftoppm);
         command.args([
             "-gray",
             "-r",

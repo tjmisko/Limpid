@@ -10,8 +10,6 @@ use std::{
     time::Duration,
 };
 
-// Claude Code's settings are found and written the Unix way.
-#[cfg(unix)]
 mod setup;
 
 fn main() {
@@ -73,7 +71,6 @@ fn paths() -> Paths {
     }
 }
 
-#[cfg(unix)]
 fn bridge(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     let limpid = std::env::current_exe()?;
     Ok(limpid_bridge::bridge_serve::run(
@@ -85,7 +82,6 @@ fn bridge(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
 }
 
 /// `limpid recover`: list or print feedback saved here but not on the remote.
-#[cfg(unix)]
 fn recover(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     let arguments = arguments
         .iter()
@@ -144,14 +140,11 @@ fn open_through_bridge(
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     match arguments.first().and_then(|arg| arg.to_str()) {
-        #[cfg(unix)]
         Some("recover") => return recover(&arguments[1..]),
-        #[cfg(unix)]
         Some("bridge") => return bridge(&arguments[1..]),
         #[cfg(unix)]
         Some("--bridge-relay") if arguments.len() == 1 => return bridge_relay(),
         // `limpid setup AGENT`; a file named `setup` opens as `limpid ./setup`.
-        #[cfg(unix)]
         Some("setup") => {
             if !setup::run(arguments.into_iter().skip(1))? {
                 std::process::exit(1);
@@ -236,7 +229,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         if !extra_targets.is_empty() {
             return Err("a directory cannot be one of several targets".into());
         }
-        let dir = Path::new(&target).canonicalize()?;
+        let dir = limpid_platform::files::canonical(&target)?;
         if !separate && !bridged()? {
             return open_picker(
                 scheme,
@@ -254,12 +247,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut generated = false;
     if target == "codex" {
-        let sibling = std::env::current_exe()?.with_file_name("limpid-core");
-        let executable = if sibling.exists() {
-            sibling
-        } else {
-            PathBuf::from("limpid-core")
-        };
+        let executable = limpid_platform::process::exe_sibling_or_path("limpid-core");
         let mut command = Command::new(executable);
         command.arg("codex");
         if let Some(spec) = turn_spec {
@@ -319,7 +307,7 @@ fn argument_list(
             let path = Path::new(arg);
             let absolute = std::path::absolute(path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok(absolute.canonicalize().unwrap_or(absolute))
+            Ok(limpid_platform::files::canonical(&absolute).unwrap_or(absolute))
         })
         .collect()
 }
@@ -386,7 +374,7 @@ fn open_turn_picker(scheme: Scheme, index: &Path) -> Result<(), Box<dyn Error>> 
         return Err("--turns cannot open over the bridge to another machine".into());
     }
     let index = std::path::absolute(index)?;
-    let index = index.canonicalize().unwrap_or(index);
+    let index = limpid_platform::files::canonical(&index).unwrap_or(index);
     open_picker(
         scheme,
         &Pick {
@@ -399,12 +387,7 @@ fn open_turn_picker(scheme: Scheme, index: &Path) -> Result<(), Box<dyn Error>> 
 /// The picker in a process of its own, for a separate viewer or the bridge.
 /// `dir` lists only the files under it (`limpid DIR`).
 fn pick_file(scheme: Scheme, dir: Option<&Path>) -> Result<Option<PathBuf>, Box<dyn Error>> {
-    let sibling = std::env::current_exe()?.with_file_name("limpid-view");
-    let executable = if sibling.exists() {
-        sibling
-    } else {
-        PathBuf::from("limpid-view")
-    };
+    let executable = limpid_platform::process::exe_sibling_or_path("limpid-view");
     let mut command = Command::new(executable);
     command.arg("--picker").arg(scheme_flag(scheme));
     if let Some(dir) = dir {
@@ -442,14 +425,14 @@ fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
     let (path, source, source_hash) = match &opening.target {
         Target::Markdown(path) => {
             let bytes = std::fs::read(path)?;
-            let path = path.canonicalize()?;
+            let path = limpid_platform::files::canonical(path)?;
             (
                 path.clone(),
                 Some(path),
                 Some(limpid_shared::replies::source_hash(&bytes)),
             )
         }
-        Target::AgentPage(path) => (path.canonicalize()?, None, None),
+        Target::AgentPage(path) => (limpid_platform::files::canonical(path)?, None, None),
         Target::Html(_) => return Err(PLAIN_HTML.into()),
         Target::Stdin => {
             let mut source = Vec::new();
@@ -458,7 +441,7 @@ fn view_handoff(opening: &Opening) -> Result<Handoff, Box<dyn Error>> {
             std::fs::create_dir_all(&cache)?;
             let path = cache.join(format!("stdin-{}.md", unique_suffix()?));
             std::fs::write(&path, source)?;
-            let path = path.canonicalize()?;
+            let path = limpid_platform::files::canonical(&path)?;
             // Housekeeping must not stop the page from opening.
             if let Err(error) = prune_stdin_pages(&cache, &path, KEEP_STDIN_PAGES) {
                 eprintln!("limpid: could not prune old stdin pages: {error}");
@@ -563,12 +546,7 @@ fn launch_error(error: &std::io::Error) -> String {
 }
 
 fn viewer_command() -> Result<Command, Box<dyn Error>> {
-    let sibling = std::env::current_exe()?.with_file_name(VIEWER);
-    let executable = if sibling.exists() {
-        sibling
-    } else {
-        PathBuf::from(VIEWER)
-    };
+    let executable = limpid_platform::process::exe_sibling_or_path(VIEWER);
     Ok(detached_command(executable))
 }
 
@@ -653,7 +631,7 @@ mod tests {
 
     #[test]
     fn should_write_into_a_file_and_beside_an_agent_page_when_building_the_handoff() {
-        let dir = scratch("handoff-source").canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(scratch("handoff-source")).unwrap();
         let opening = |target: &Path| Opening {
             target: Target::classify(target),
             scheme: Scheme::Dark,

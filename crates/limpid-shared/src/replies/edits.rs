@@ -206,12 +206,14 @@ mod tests {
         let patch = dir.join("change.diff");
         fs::write(&path, before).unwrap();
         fs::write(&patch, diff).unwrap();
-        let result = Command::new("patch")
-            .arg("--batch")
-            .arg(&path)
-            .arg(&patch)
-            .output()
-            .unwrap();
+        let mut command = Command::new("patch");
+        command.arg("--batch");
+        // Windows builds of GNU patch read files in text mode unless told
+        // otherwise, and an LF-only diff then trips an assertion in them.
+        if cfg!(windows) {
+            command.arg("--binary");
+        }
+        let result = command.arg(&path).arg(&patch).output().unwrap();
         assert!(
             result.status.success(),
             "{} {}\n{diff}",

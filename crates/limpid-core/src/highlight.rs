@@ -235,7 +235,7 @@ impl Highlighter {
 
     fn load_installed(&self, name: &str) -> Result<Grammar, Box<dyn std::error::Error>> {
         let root = self.directory.as_ref().ok_or("no grammar directory")?;
-        let path = root.join(format!("{name}.so"));
+        let path = grammars::library_path(root, name);
         // SAFETY: grammars sync builds these shared objects from pinned Tree-sitter
         // sources. The Library is retained while its Language and config are used.
         let library = unsafe { Library::new(path)? };
@@ -411,7 +411,11 @@ mod tests {
     fn broken_shared_object_falls_back_to_plain_code() {
         let root = std::env::temp_dir().join(format!("limpid-bad-grammar-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("rust.so"), b"not a shared object").unwrap();
+        fs::write(
+            grammars::library_path(&root, "rust"),
+            b"not a shared object",
+        )
+        .unwrap();
         let mut highlighter = Highlighter::new();
         highlighter.directory = Some(root.clone());
         assert!(highlighter.spans("rust", "fn main() {}").is_empty());
@@ -425,7 +429,7 @@ mod tests {
         if highlighter
             .directory
             .as_ref()
-            .is_some_and(|dir| dir.join("python.so").is_file())
+            .is_some_and(|dir| grammars::library_path(dir, "python").is_file())
         {
             let spans = highlighter.spans("python", "print('hi')");
             assert!(spans.is_empty(), "{spans:?}");
@@ -438,7 +442,7 @@ mod tests {
         let installed = highlighter
             .directory
             .as_ref()
-            .is_some_and(|dir| dir.join("rust.so").is_file());
+            .is_some_and(|dir| grammars::library_path(dir, "rust").is_file());
         if installed {
             assert!(!highlighter.spans("rs", "fn main() {}").is_empty());
         }
@@ -453,7 +457,7 @@ mod tests {
         let defaults = crate::settings::Highlight::default();
         let mut failures = Vec::new();
         for name in defaults.grammars {
-            if directory.join(format!("{name}.so")).is_file()
+            if grammars::library_path(directory, &name).is_file()
                 && let Err(error) = highlighter.load(&name)
             {
                 failures.push(format!("{name}: {error}"));
@@ -477,7 +481,7 @@ mod tests {
         if !highlighter
             .directory
             .as_ref()
-            .is_some_and(|dir| dir.join("rust.so").is_file())
+            .is_some_and(|dir| grammars::library_path(dir, "rust").is_file())
         {
             return;
         }
@@ -491,11 +495,10 @@ mod tests {
     #[test]
     fn markdown_fence_injects_its_installed_language() {
         let mut highlighter = Highlighter::new();
-        if !highlighter
-            .directory
-            .as_ref()
-            .is_some_and(|dir| dir.join("markdown.so").is_file() && dir.join("rust.so").is_file())
-        {
+        if !highlighter.directory.as_ref().is_some_and(|dir| {
+            grammars::library_path(dir, "markdown").is_file()
+                && grammars::library_path(dir, "rust").is_file()
+        }) {
             return;
         }
         assert_fn_keyword(&mut highlighter, "markdown", "```rust\nfn main() {}\n```");
