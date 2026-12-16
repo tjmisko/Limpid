@@ -325,6 +325,15 @@ fn should_refuse_and_say_what_to_add_when_codex_hooks_are_not_valid_json() {
 fn should_fail_and_write_nothing_when_limpid_core_is_not_beside_limpid() {
     let home = Home::new("codex-no-core");
     fs::remove_file(home.core()).unwrap();
+    // Windows may keep a deleted file's name while another process (a virus
+    // scanner looking at a new .exe) still has it open.
+    for _ in 0..200 {
+        if !home.core().exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!home.core().exists(), "the stand-in is gone");
     let run = home.run(&["codex"]).failed();
     assert!(
         run.stderr.contains("limpid-core was not found"),

@@ -70,11 +70,15 @@ impl Home {
 
     fn plugin(&self) -> PathBuf {
         match &self.data {
-            Some(data) => data.join("limpid/integrations/claude-code"),
+            Some(data) => data.join("limpid").join("integrations").join("claude-code"),
             // Where the data directory falls back to under the home.
             None if cfg!(windows) => self
                 .root
-                .join("AppData/Local/limpid/integrations/claude-code"),
+                .join("AppData")
+                .join("Local")
+                .join("limpid")
+                .join("integrations")
+                .join("claude-code"),
             None => self
                 .root
                 .join(".local/share/limpid/integrations/claude-code"),
