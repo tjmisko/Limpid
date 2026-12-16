@@ -1221,6 +1221,7 @@ dependencies = [
  "libc",
  "limpid-platform",
  "limpid-shared",
+ "limpid-testkit",
  "serde",
  "serde_json",
 ]

@@ -6,12 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+limpid-bridge = { path = "../limpid-bridge" }
 limpid-platform = { path = "../limpid-platform" }
 limpid-shared = { path = "../limpid-shared" }
 serde_json.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-limpid-bridge = { path = "../limpid-bridge" }
 
 [dev-dependencies]
 limpid-testkit = { path = "../limpid-testkit" }

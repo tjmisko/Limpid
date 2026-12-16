@@ -71,7 +71,6 @@ fn paths() -> Paths {
     }
 }
 
-#[cfg(unix)]
 fn bridge(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     let limpid = std::env::current_exe()?;
     Ok(limpid_bridge::bridge_serve::run(
@@ -83,7 +82,6 @@ fn bridge(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
 }
 
 /// `limpid recover`: list or print feedback saved here but not on the remote.
-#[cfg(unix)]
 fn recover(arguments: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>> {
     let arguments = arguments
         .iter()
@@ -142,9 +140,7 @@ fn open_through_bridge(
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     match arguments.first().and_then(|arg| arg.to_str()) {
-        #[cfg(unix)]
         Some("recover") => return recover(&arguments[1..]),
-        #[cfg(unix)]
         Some("bridge") => return bridge(&arguments[1..]),
         #[cfg(unix)]
         Some("--bridge-relay") if arguments.len() == 1 => return bridge_relay(),

@@ -21,16 +21,13 @@
 use crate::{
     bridge::{BridgeError, ErrorCode, Hub},
     bridge_import::{Importer, SyncState, replies_digest},
+    conn::{Endpoint, Listener, Stream},
 };
 use limpid_shared::replies::AgentReplies;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -328,16 +325,16 @@ impl PushCore {
 }
 
 impl PushService {
-    /// Bind a private (0600) socket at `path`.
+    /// Bind a private socket at `path`: mode 0600 on Unix, a named pipe
+    /// with an owner-only access list on Windows.
     pub fn bind(path: &Path, importer: Arc<Importer>, hub: Arc<Hub>) -> std::io::Result<Self> {
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let listener = Listener::bind_local(path)?;
         Ok(Self::from_listener(listener, path, importer, hub))
     }
 
     /// Serve a listener already bound at `path`; shutdown removes `path`.
     pub fn from_listener(
-        listener: UnixListener,
+        listener: impl Into<Listener>,
         path: &Path,
         importer: Arc<Importer>,
         hub: Arc<Hub>,
@@ -349,8 +346,10 @@ impl PushService {
         });
         let stop = Arc::new(AtomicBool::new(false));
         let (accept_core, accept_stop) = (core.clone(), stop.clone());
+        let listener = listener.into();
         thread::spawn(move || {
-            for stream in listener.incoming() {
+            loop {
+                let stream = listener.accept();
                 if accept_stop.load(Ordering::SeqCst) {
                     break;
                 }
@@ -378,8 +377,11 @@ impl PushService {
     /// Stop accepting and remove the socket this service created.
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = UnixStream::connect(&self.path);
-        let _ = std::fs::remove_file(&self.path);
+        let endpoint = Endpoint::local(&self.path);
+        let _ = endpoint.connect();
+        if let Some(file) = endpoint.file() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
@@ -389,7 +391,7 @@ impl Drop for PushService {
     }
 }
 
-fn serve_one(core: &PushCore, stream: UnixStream) {
+fn serve_one(core: &PushCore, stream: Stream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut line = Vec::new();
     let read = BufReader::new(&stream)
@@ -410,7 +412,7 @@ fn serve_one(core: &PushCore, stream: UnixStream) {
 /// understand the answer is reported as local-only: the viewer has already
 /// saved the local copy and must not claim the remote has it.
 pub fn request_push(socket: &Path, request: &PushRequest, wait: Duration) -> PushReply {
-    let stream = match UnixStream::connect(socket) {
+    let stream = match Endpoint::local(socket).connect() {
         Ok(stream) => stream,
         Err(error) => {
             return PushReply::refused(

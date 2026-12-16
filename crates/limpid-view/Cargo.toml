@@ -18,6 +18,7 @@ limpid-platform = { path = "../limpid-platform" }
 cosmic-text = "0.12"
 fontdb = { version = "0.23", default-features = false, features = ["fs", "memmap"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+limpid-bridge = { path = "../limpid-bridge" }
 limpid-core = { path = "../limpid-core", features = ["builtin-grammars"] }
 png = "0.17"
 resvg = { version = "0.45", default-features = false }
@@ -29,8 +30,6 @@ unicode-segmentation = "1"
 usvg = { version = "0.45", default-features = false, features = ["text"] }
 winit = "0.30"
 
-[target.'cfg(unix)'.dependencies]
-limpid-bridge = { path = "../limpid-bridge" }
 
 [features]
 # Lay text out with the DejaVu subsets in test-fonts/ instead of the system's
