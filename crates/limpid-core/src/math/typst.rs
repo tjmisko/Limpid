@@ -417,8 +417,10 @@ mod tests {
 
     #[test]
     fn should_be_available_when_typst_setting_names_an_executable_path() {
+        // This test binary: a program every platform is sure to have.
+        let program = std::env::current_exe().unwrap();
         let settings = MathSettings {
-            typst: "/bin/sh".into(),
+            typst: program.to_string_lossy().into_owned(),
             ..MathSettings::default()
         };
         let backend = TypstBackend::new(settings.clone(), Some(OsStr::new("").to_owned()));

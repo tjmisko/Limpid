@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn should_write_into_a_file_and_beside_an_agent_page_when_building_the_handoff() {
-        let dir = scratch("handoff-source").canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(scratch("handoff-source")).unwrap();
         let opening = |target: &Path| Opening {
             target: Target::classify(target),
             scheme: Scheme::Dark,

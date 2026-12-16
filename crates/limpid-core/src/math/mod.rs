@@ -665,9 +665,21 @@ mod tests {
 
     #[test]
     fn should_find_binary_when_given_a_path_or_search_dir() {
-        assert!(find_binary("/bin/sh", Some(OsStr::new(""))).is_some());
-        assert!(find_binary("sh", Some(OsStr::new("/bin:/usr/bin"))).is_some());
-        assert_eq!(find_binary("/etc/hostname", None), None);
+        // This test binary: a program every platform is sure to have.
+        let program = std::env::current_exe().unwrap();
+        let dir = program.parent().unwrap();
+        let name = program.file_stem().unwrap().to_str().unwrap();
+        assert_eq!(
+            find_binary(program.to_str().unwrap(), Some(OsStr::new(""))),
+            Some(program.clone())
+        );
+        let search = std::env::join_paths([std::path::Path::new("no such dir"), dir]).unwrap();
+        assert!(find_binary(name, Some(&search)).is_some());
+        // A file that is there but is no program.
+        let plain = std::env::temp_dir().join(format!("limpid-not-a-tool-{}.txt", std::process::id()));
+        std::fs::write(&plain, "text").unwrap();
+        assert_eq!(find_binary(plain.to_str().unwrap(), None), None);
+        std::fs::remove_file(plain).unwrap();
     }
 
     #[test]

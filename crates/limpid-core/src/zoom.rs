@@ -425,6 +425,12 @@ mod tests {
         let (dir, paths, _) = keyed("tab");
         for name in ["a\tb.md", "a\nb.md"] {
             let odd = dir.join(name);
+            if cfg!(windows) {
+                // Windows cannot hold such a name, so there is no file to key.
+                eprintln!("skipped {name:?}: Windows file names cannot hold control characters");
+                assert_eq!(file_key(&paths, &odd, Mode::File), None, "{name:?}");
+                continue;
+            }
             std::fs::write(&odd, "x").unwrap();
             assert_eq!(file_key(&paths, &odd, Mode::File), None, "{name:?}");
         }
