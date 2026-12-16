@@ -41,3 +41,74 @@ fn cmd_script(command: &mut Command, script: &OsStr) {
     line.push("\"");
     command.raw_arg(line);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::os::{Env, serial};
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).trim().to_owned()
+    }
+
+    #[test]
+    fn should_run_the_script_through_cmd() {
+        let output = shell("echo hello").output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(text(&output.stdout), "hello");
+    }
+
+    #[test]
+    fn should_keep_quotes_and_operators_as_cmd_reads_them() {
+        // The quotes reach `cmd` unescaped, so `&&` inside them is text and
+        // the one outside joins two commands.
+        let output = shell(r#"echo "a && b" && echo second"#).output().unwrap();
+        assert!(output.status.success());
+        let printed = text(&output.stdout);
+        let lines: Vec<&str> = printed.lines().map(str::trim).collect();
+        assert_eq!(lines, [r#""a && b""#, "second"]);
+    }
+
+    #[test]
+    fn should_report_the_exit_code_of_the_script() {
+        let status = shell("exit 7").status().unwrap();
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn should_run_a_program_whose_path_has_spaces_when_it_is_quoted() {
+        let dir = std::env::temp_dir().join(format!("limpid launch Zoë {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("say it.cmd");
+        std::fs::write(&script, "@echo ran %1\r\n").unwrap();
+        let output = shell(format!("\"{}\" twice", script.display()))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            text(&output.stderr)
+        );
+        assert_eq!(text(&output.stdout), "ran twice");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_run_the_script_through_comspec_else_cmd() {
+        let _guard = serial();
+        let env = Env::new(&["COMSPEC"]);
+        let output = user_shell("echo fallback").output().unwrap();
+        assert_eq!(text(&output.stdout), "fallback");
+        env.set("COMSPEC", r"C:\no such\shell.exe");
+        assert!(user_shell("echo never").output().is_err());
+        env.set("COMSPEC", "");
+        let output = user_shell("echo empty").output().unwrap();
+        assert_eq!(text(&output.stdout), "empty");
+    }
+
+    #[test]
+    fn should_start_a_detached_program_without_a_console() {
+        let mut child = detached("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+}
