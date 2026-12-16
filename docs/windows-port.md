@@ -214,7 +214,11 @@ nothing yet on Windows.
 ## Units
 
 Status on 2026-12-16. "CI" is the hosted `windows-latest` job in
-`.github/workflows/rust.yml`, which runs the whole workspace's tests.
+`.github/workflows/rust.yml`, which runs the whole workspace's tests. The
+same suite passes natively on a Windows 11 machine (2267 passed, 0 failed),
+and `scripts/live-check-windows` starts the launcher and viewer there,
+opens pages over the pipe and renders one. That ran in session 0 (no
+interactive desktop), so nobody has used a window on screen yet.
 
 | Unit | Scope | Status |
 |---|---|---|
