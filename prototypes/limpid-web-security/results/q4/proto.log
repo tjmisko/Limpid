@@ -1,0 +1,19 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Isolated csp=true guard=true
+policy navigation limpid-page://p0/q4.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q4.html
+policy response limpid-page://p0/q4.html main-frame-main-resource=true -> default
+load-finished Some("limpid-page://p0/q4.html")
+time all-loads-finished 167ms
+message-from-isolated-world {"from":"probe","target_text":"real text"}
+isolated-world {"stringify":"{\"a\":1}","map":"2,4","has_own_handler":"function","target_text":"real text","sees_page_secret":"undefined","object_setter_trap_fired":false,"posted":true}
+result limpid-page://p0/q4.html "{\"page_eval_allowed\":false,\"page_sees_window_webkit\":\"undefined\",\"page_post_to_limpid\":\"threw undefined is not an object (evaluating 'window.webkit.messageHandlers')\",\"page_sees_isolated_global\":\"undefined\",\"page_stolen_via_setter\":\"undefined\",\"page_mutations_seen\":[\"childList BODY \",\"characterData #text \"]}"
+process after-results 1458256 proto rss=132928KiB pss=79928KiB
+process after-results 1458272 WebKitNetworkPr rss=50704KiB pss=24271KiB
+process after-results 1458284 bwrap rss=2000KiB pss=263KiB
+process after-results 1458285 bwrap rss=1616KiB pss=324KiB
+process after-results 1458286 xdg-dbus-proxy rss=6144KiB pss=1197KiB
+process after-results 1458289 bwrap rss=2016KiB pss=279KiB
+process after-results 1458290 bwrap rss=1616KiB pss=324KiB
+process after-results 1458295 WebKitWebProces rss=150384KiB pss=98090KiB
+memory after-results processes=8 rss_total=339MiB pss_total=199MiB
+exit 0

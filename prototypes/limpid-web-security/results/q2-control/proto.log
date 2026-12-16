@@ -1,0 +1,29 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=false guard=false
+policy navigation limpid-page://p0/q2.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q2.html
+policy response limpid-page://p0/q2.html main-frame-main-resource=true
+policy navigation http://localhost:18723/q2/iframe type=Other redirect=false gesture=false frame=None -> use
+policy navigation about:blank type=Other redirect=false gesture=false frame=None -> use
+policy response http://localhost:18723/q2/iframe main-frame-main-resource=false
+policy navigation http://localhost:18723/q2/object type=Other redirect=false gesture=false frame=None -> use
+policy navigation http://localhost:18723/q2/embed type=Other redirect=false gesture=false frame=None -> use
+policy response http://localhost:18723/q2/object main-frame-main-resource=false
+policy response http://localhost:18723/q2/embed main-frame-main-resource=false
+load-finished Some("limpid-page://p0/q2.html")
+time all-loads-finished 1697ms
+policy navigation limpid-page://p0/q2.html#here type=LinkClicked redirect=false gesture=false frame=None -> use
+policy navigation http://localhost:18723/q2/form?a=1 type=FormSubmitted redirect=false gesture=false frame=None -> use
+policy navigation about:srcdoc type=Other redirect=false gesture=false frame=None -> use
+policy response http://localhost:18723/q2/form?a=1 main-frame-main-resource=false
+policy navigation about:blank type=Other redirect=false gesture=false frame=None -> use
+result limpid-page://p0/q2.html#here "{\"violations\":[\"frame-src blob\",\"frame-src data\"],\"allowed_cdn_script_ran\":true,\"fetch\":\"200\",\"fetch_no_cors\":\"opaque\",\"xhr\":\"loaded\",\"beacon\":\"true\",\"websocket\":\"error\",\"eventsource\":\"error\",\"new_image\":\"error\",\"dynamic_script\":\"load\",\"dynamic_import\":\"threw 'text/plain' is not a valid JavaScript MIME type for module script 'http://localhost:18723/q2/dynamic-import.js'.\",\"form_submit\":\"submitted\",\"a_ping\":\"clicked\",\"meta_csp_removed\":\"200\",\"srcdoc_frame_fetch\":\"srcdoc ok\",\"blob_frame_fetch\":\"timeout\",\"data_frame_fetch\":\"inserted\",\"blob_worker_fetch\":\"ok\",\"document_write_new_doc\":\"written\",\"service_worker\":\"threw serviceWorker.register() must be called with a script URL whose protocol is either HTTP or HTTPS\",\"webrtc\":\"undefined\"}"
+process after-results 1444008 proto rss=132544KiB pss=79122KiB
+process after-results 1444020 WebKitNetworkPr rss=83696KiB pss=52598KiB
+process after-results 1444029 bwrap rss=2000KiB pss=270KiB
+process after-results 1444031 bwrap rss=1600KiB pss=315KiB
+process after-results 1444032 xdg-dbus-proxy rss=6160KiB pss=1215KiB
+process after-results 1444035 bwrap rss=2000KiB pss=270KiB
+process after-results 1444036 bwrap rss=1616KiB pss=331KiB
+process after-results 1444041 WebKitWebProces rss=182960KiB pss=128863KiB
+memory after-results processes=8 rss_total=402MiB pss_total=256MiB
+exit 0

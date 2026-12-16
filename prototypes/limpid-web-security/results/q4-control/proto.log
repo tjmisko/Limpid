@@ -1,0 +1,20 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Isolated csp=true guard=true
+policy navigation limpid-page://p0/q4.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q4.html
+policy response limpid-page://p0/q4.html main-frame-main-resource=true -> default
+load-finished Some("limpid-page://p0/q4.html")
+time all-loads-finished 153ms
+message-from-isolated-world {"from":"probe","target_text":"real text"}
+isolated-world {"stringify":"{\"a\":1}","map":"2,4","has_own_handler":"function","target_text":"real text","sees_page_secret":"undefined","object_setter_trap_fired":false,"posted":true}
+main-world-control {"posted":"threw undefined is not an object (evaluating 'window.webkit.messageHandlers')","object_setter_trap_fired":true,"target_text":"TAMPERED querySelector","has_own_handler":"undefined","sees_page_secret":"string","map":"TAMPERED map","stringify":"\"TAMPERED stringify\""}
+result limpid-page://p0/q4.html "{\"page_eval_allowed\":false,\"page_sees_window_webkit\":\"undefined\",\"page_post_to_limpid\":\"threw undefined is not an object (evaluating 'window.webkit.messageHandlers')\",\"page_sees_isolated_global\":\"number\",\"page_stolen_via_setter\":\"string\",\"page_mutations_seen\":[\"childList BODY \",\"characterData #text \"]}"
+process after-results 1458540 proto rss=132944KiB pss=79926KiB
+process after-results 1458552 WebKitNetworkPr rss=50720KiB pss=24271KiB
+process after-results 1458605 bwrap rss=2000KiB pss=271KiB
+process after-results 1458606 bwrap rss=1600KiB pss=315KiB
+process after-results 1458612 xdg-dbus-proxy rss=6144KiB pss=1197KiB
+process after-results 1458617 bwrap rss=2016KiB pss=287KiB
+process after-results 1458621 bwrap rss=1616KiB pss=331KiB
+process after-results 1458629 WebKitWebProces rss=150416KiB pss=98121KiB
+memory after-results processes=8 rss_total=339MiB pss_total=199MiB
+exit 0

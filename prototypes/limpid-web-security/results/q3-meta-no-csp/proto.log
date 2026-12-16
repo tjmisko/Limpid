@@ -1,0 +1,18 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=false guard=true
+policy navigation limpid-page://p0/q3-meta.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q3-meta.html
+policy response limpid-page://p0/q3-meta.html main-frame-main-resource=true -> default
+load-finished Some("limpid-page://p0/q3-meta.html")
+time all-loads-finished 175ms
+policy navigation http://localhost:18723/q3/meta-refresh type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+result limpid-page://p0/q3-meta.html "{\"still_here\":\"limpid-page://p0/q3-meta.html\"}"
+process after-results 1452281 proto rss=132928KiB pss=80284KiB
+process after-results 1452298 WebKitNetworkPr rss=50768KiB pss=24216KiB
+process after-results 1452311 bwrap rss=1984KiB pss=263KiB
+process after-results 1452312 bwrap rss=1600KiB pss=312KiB
+process after-results 1452313 xdg-dbus-proxy rss=6160KiB pss=1198KiB
+process after-results 1452316 bwrap rss=2016KiB pss=279KiB
+process after-results 1452317 bwrap rss=1616KiB pss=328KiB
+process after-results 1452323 WebKitWebProces rss=147824KiB pss=95954KiB
+memory after-results processes=8 rss_total=336MiB pss_total=198MiB
+exit 0

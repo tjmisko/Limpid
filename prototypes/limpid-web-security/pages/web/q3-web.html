@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q3 website</title></head><body>
+<a id=other href="http://localhost:18723/q3/web-link-other-site">other site</a>
+<form id=form action="http://localhost:18723/q3/web-form-other-site"></form>
+<iframe src="http://localhost:18723/q3/web-cross-site-iframe"></iframe>
+<script>
+// Website rules: other sites are stopped (they would open in the browser),
+// including a same-site address that redirects to another site. The last
+// step is a same-site link, which must stay in the window.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+addEventListener('load', async () => {
+  document.getElementById('other').click(); await wait(300);
+  location = 'http://localhost:18723/q3/web-location-other-site'; await wait(300);
+  document.getElementById('form').submit(); await wait(300);
+  window.open('http://localhost:18723/q3/web-window-open'); await wait(300);
+  location = '/redirect?to=http://localhost:18723/q3/web-redirect-to-other-site'; await wait(800);
+  location = '/landed.html';
+});
+</script>
+</body></html>

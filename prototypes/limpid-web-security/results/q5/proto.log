@@ -1,0 +1,84 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Separate csp=true guard=true
+policy navigation limpid-page://p0/q5.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q5.html
+policy response limpid-page://p0/q5.html main-frame-main-resource=true -> default
+scheme serve limpid-page://p0/q5.js
+policy navigation http://127.0.0.1:18722/q5.html?role=writer type=Other redirect=false gesture=false frame=None -> use
+load-finished Some("limpid-page://p0/q5.html")
+policy response http://127.0.0.1:18722/q5.html?role=writer main-frame-main-resource=true -> default
+load-finished Some("http://127.0.0.1:18722/q5.html?role=writer")
+time all-loads-finished 170ms
+result web-writer "{\"origin\":\"http://127.0.0.1:18722\",\"role\":\"writer\",\"localStorage_before\":null,\"sessionStorage_before\":null,\"cookie_before\":null,\"indexedDB_before\":null,\"cache_before\":null,\"cookie_after\":\"marker=writer\"}"
+result local "{\"origin\":\"limpid-page://p0\",\"role\":\"local\",\"localStorage_before\":null,\"sessionStorage_before\":null,\"cookie_before\":null,\"indexedDB_before\":null,\"cache_before\":null,\"cookie_after\":null}"
+process two-contexts 1461084 proto rss=133680KiB pss=70936KiB
+process two-contexts 1461097 WebKitNetworkPr rss=61488KiB pss=28423KiB
+process two-contexts 1461107 bwrap rss=1984KiB pss=243KiB
+process two-contexts 1461108 bwrap rss=1600KiB pss=310KiB
+process two-contexts 1461109 xdg-dbus-proxy rss=6160KiB pss=1104KiB
+process two-contexts 1461112 bwrap rss=2000KiB pss=259KiB
+process two-contexts 1461113 bwrap rss=1616KiB pss=326KiB
+process two-contexts 1461116 WebKitWebProces rss=152128KiB pss=72120KiB
+process two-contexts 1461117 bwrap rss=1984KiB pss=259KiB
+process two-contexts 1461118 bwrap rss=1600KiB pss=310KiB
+process two-contexts 1461119 xdg-dbus-proxy rss=6128KiB pss=1088KiB
+process two-contexts 1461122 bwrap rss=2016KiB pss=267KiB
+process two-contexts 1461123 bwrap rss=1632KiB pss=334KiB
+process two-contexts 1461127 WebKitWebProces rss=151760KiB pss=71562KiB
+memory two-contexts processes=14 rss_total=513MiB pss_total=241MiB
+result reader-local-session "{\"origin\":\"http://127.0.0.1:18722\",\"role\":\"reader\",\"localStorage_before\":null,\"sessionStorage_before\":null,\"cookie_before\":null,\"indexedDB_before\":null,\"cache_before\":null}"
+result reader-same-session "{\"origin\":\"http://127.0.0.1:18722\",\"role\":\"reader\",\"localStorage_before\":\"writer\",\"sessionStorage_before\":null,\"cookie_before\":\"marker=writer\",\"indexedDB_before\":\"writer\",\"cache_before\":\"q5-writer\"}"
+process four-views 1461084 proto rss=134176KiB pss=63461KiB
+process four-views 1461097 WebKitNetworkPr rss=62384KiB pss=26483KiB
+process four-views 1461107 bwrap rss=1984KiB pss=235KiB
+process four-views 1461108 bwrap rss=1600KiB pss=306KiB
+process four-views 1461109 xdg-dbus-proxy rss=6160KiB pss=1014KiB
+process four-views 1461112 bwrap rss=2000KiB pss=251KiB
+process four-views 1461113 bwrap rss=1616KiB pss=322KiB
+process four-views 1461116 WebKitWebProces rss=152048KiB pss=55380KiB
+process four-views 1461117 bwrap rss=1984KiB pss=250KiB
+process four-views 1461118 bwrap rss=1600KiB pss=306KiB
+process four-views 1461119 xdg-dbus-proxy rss=6128KiB pss=998KiB
+process four-views 1461122 bwrap rss=2016KiB pss=259KiB
+process four-views 1461123 bwrap rss=1632KiB pss=330KiB
+process four-views 1461127 WebKitWebProces rss=151680KiB pss=54607KiB
+process four-views 1461217 bwrap rss=2000KiB pss=243KiB
+process four-views 1461218 bwrap rss=1616KiB pss=314KiB
+process four-views 1461219 xdg-dbus-proxy rss=6128KiB pss=998KiB
+process four-views 1461222 bwrap rss=2000KiB pss=251KiB
+process four-views 1461223 bwrap rss=1616KiB pss=322KiB
+process four-views 1461225 WebKitWebProces rss=151296KiB pss=54490KiB
+process four-views 1461226 bwrap rss=1984KiB pss=235KiB
+process four-views 1461227 bwrap rss=1600KiB pss=306KiB
+process four-views 1461228 xdg-dbus-proxy rss=6160KiB pss=1014KiB
+process four-views 1461231 bwrap rss=2016KiB pss=259KiB
+process four-views 1461233 bwrap rss=1632KiB pss=330KiB
+process four-views 1461234 WebKitWebProces rss=151280KiB pss=54453KiB
+memory four-views processes=26 rss_total=836MiB pss_total=309MiB
+terminating the local page's web process
+web-process-terminated Some("limpid-page://p0/q5.html") TerminatedByApi
+website-after-local-killed "http://127.0.0.1:18722/q5.html?role=writer still answers"
+process after-kill 1461084 proto rss=133664KiB pss=65957KiB
+process after-kill 1461097 WebKitNetworkPr rss=62256KiB pss=27325KiB
+process after-kill 1461107 bwrap rss=1984KiB pss=236KiB
+process after-kill 1461108 bwrap rss=1600KiB pss=307KiB
+process after-kill 1461109 xdg-dbus-proxy rss=6160KiB pss=1027KiB
+process after-kill 1461117 bwrap rss=1984KiB pss=252KiB
+process after-kill 1461118 bwrap rss=1600KiB pss=307KiB
+process after-kill 1461119 xdg-dbus-proxy rss=6128KiB pss=1010KiB
+process after-kill 1461122 bwrap rss=2016KiB pss=260KiB
+process after-kill 1461123 bwrap rss=1632KiB pss=331KiB
+process after-kill 1461127 WebKitWebProces rss=151536KiB pss=60583KiB
+process after-kill 1461217 bwrap rss=2000KiB pss=244KiB
+process after-kill 1461218 bwrap rss=1616KiB pss=315KiB
+process after-kill 1461219 xdg-dbus-proxy rss=6128KiB pss=1010KiB
+process after-kill 1461222 bwrap rss=2000KiB pss=252KiB
+process after-kill 1461223 bwrap rss=1616KiB pss=323KiB
+process after-kill 1461225 WebKitWebProces rss=151280KiB pss=60428KiB
+process after-kill 1461226 bwrap rss=1984KiB pss=236KiB
+process after-kill 1461227 bwrap rss=1600KiB pss=307KiB
+process after-kill 1461228 xdg-dbus-proxy rss=6160KiB pss=1027KiB
+process after-kill 1461231 bwrap rss=2016KiB pss=260KiB
+process after-kill 1461233 bwrap rss=1632KiB pss=331KiB
+process after-kill 1461234 WebKitWebProces rss=151264KiB pss=60385KiB
+memory after-kill processes=23 rss_total=683MiB pss_total=276MiB
+exit 0

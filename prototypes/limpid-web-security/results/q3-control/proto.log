@@ -1,0 +1,41 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=false guard=false
+policy navigation limpid-page://p0/q3.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q3.html
+policy response limpid-page://p0/q3.html main-frame-main-resource=true -> default
+policy navigation http://localhost:18723/q3/iframe-src type=Other redirect=false gesture=false frame=None -> use
+policy navigation limpid-page://p0/sub/frame.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/sub/frame.html
+policy response limpid-page://p0/sub/frame.html main-frame-main-resource=false -> default
+scheme serve limpid-page://p0/css/style.css
+scheme serve limpid-page://p0/css/imported.css
+policy response http://localhost:18723/q3/iframe-src main-frame-main-resource=false -> default
+policy navigation http://localhost:18723/q3/link type=LinkClicked redirect=false gesture=false frame=None -> use
+load-finished Some("limpid-page://p0/q3.html")
+time all-loads-finished 218ms
+policy response http://localhost:18723/q3/link main-frame-main-resource=true -> default
+load-finished Some("http://localhost:18723/q3/link")
+timeout
+process at-timeout 1453029 proto rss=133360KiB pss=69021KiB
+process at-timeout 1453042 WebKitNetworkPr rss=57488KiB pss=24770KiB
+process at-timeout 1453055 bwrap rss=2000KiB pss=252KiB
+process at-timeout 1453057 bwrap rss=1600KiB pss=306KiB
+process at-timeout 1453058 xdg-dbus-proxy rss=6144KiB pss=1030KiB
+process at-timeout 1453061 bwrap rss=2000KiB pss=267KiB
+process at-timeout 1453062 bwrap rss=1616KiB pss=322KiB
+process at-timeout 1453068 WebKitWebProces rss=153664KiB pss=72261KiB
+process at-timeout 1453120 bwrap rss=2000KiB pss=244KiB
+process at-timeout 1453121 bwrap rss=1616KiB pss=314KiB
+process at-timeout 1453123 xdg-dbus-proxy rss=6160KiB pss=1046KiB
+process at-timeout 1453126 bwrap rss=2000KiB pss=259KiB
+process at-timeout 1453127 bwrap rss=2000KiB pss=244KiB
+process at-timeout 1453128 bwrap rss=1616KiB pss=314KiB
+process at-timeout 1453129 bwrap rss=1600KiB pss=298KiB
+process at-timeout 1453131 xdg-dbus-proxy rss=6144KiB pss=1029KiB
+process at-timeout 1453134 bwrap rss=2016KiB pss=260KiB
+process at-timeout 1453135 WebKitWebProces rss=160336KiB pss=78894KiB
+process at-timeout 1453139 bwrap rss=1632KiB pss=330KiB
+process at-timeout 1453140 WebKitWebProces rss=61264KiB pss=23943KiB
+memory at-timeout processes=20 rss_total=592MiB pss_total=268MiB
+
+(process:2): GLib-GIO-WARNING **: 14:30:43.098: Error releasing name org.webkit.app-159b06ad45f1622e6bdcf18a016d302727182b5d17c5cfe9a3e52945214de6e7.Sandboxed.WebProcess-1a7887b9-02c6-48fb-b4cb-c7c015821315: The connection is closed
+exit 0

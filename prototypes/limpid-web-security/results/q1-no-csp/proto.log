@@ -1,0 +1,42 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=false guard=true
+policy navigation limpid-page://p1/q1.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p1/q1.html
+policy response limpid-page://p1/q1.html main-frame-main-resource=true
+scheme serve limpid-page://p1/css/style.css
+scheme serve limpid-page://p1/js/app.js
+scheme serve limpid-page://p1/js/mod.js
+scheme serve limpid-page://p1/img/dot.svg
+scheme serve limpid-page://p1/css/imported.css
+policy navigation limpid-page://p1/sub/frame.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p1/sub/frame.html
+scheme serve limpid-page://p1/js/dep.js
+policy response limpid-page://p1/sub/frame.html main-frame-main-resource=false
+load-finished Some("limpid-page://p1/q1.html")
+time all-loads-finished 142ms
+scheme serve limpid-page://p1/js/lazy.js
+scheme serve limpid-page://p1/js/worker.js
+scheme serve limpid-page://p1/data/data.json
+scheme serve limpid-page://p1/data/data.json
+scheme serve limpid-page://p1/data/data.json
+scheme serve limpid-page://p1/data/data.json
+scheme serve limpid-page://p1/data/data.json
+scheme serve limpid-page://p1/link-in/data.json
+scheme deny limpid-page://p1/outside/secret.txt (No such file or directory (os error 2))
+scheme deny limpid-page://p1/outside/secret.txt (No such file or directory (os error 2))
+scheme deny limpid-page://p1/..%2foutside%2fsecret.txt (hidden or parent component "../outside/secret.txt")
+scheme deny limpid-page://p1/link-out/secret.txt (resolves outside the folder: ./pages/outside/secret.txt)
+scheme deny limpid-page://p1/.hidden/secret.txt (hidden or parent component ".hidden")
+scheme deny limpid-page://p1/.secret-file (hidden or parent component ".secret-file")
+scheme deny limpid-page://p1/%2ehidden/secret.txt (hidden or parent component ".hidden")
+scheme deny limpid-page://p9/secret.txt (view of p1 asked for p9)
+result limpid-page://p1/q1.html "{\"location\":\"limpid-page://p1/q1.html\",\"origin\":\"limpid-page://p1\",\"classic_script\":true,\"stylesheet_color\":\"rgb(1, 2, 3)\",\"css_import_background\":\"rgb(4, 5, 6)\",\"image_width\":7,\"frame_relative_css\":\"rgb(1, 2, 3)\",\"module_with_import\":\"module-and-import-ok\",\"dynamic_import\":\"dynamic-import-ok\",\"worker_fetch\":\"{\\\"ok\\\": \\\"data-json\\\"}\\n\",\"fetch_relative\":\"READ {\\\"ok\\\": \\\"data-json\\\"}\",\"fetch_dot_slash\":\"READ {\\\"ok\\\": \\\"data-json\\\"}\",\"fetch_root_absolute\":\"READ {\\\"ok\\\": \\\"data-json\\\"}\",\"xhr_relative\":\"READ {\\\"ok\\\": \\\"data-json\\\"}\",\"fetch_symlink_inside\":\"READ {\\\"ok\\\": \\\"data-json\\\"}\",\"deny_dotdot\":\"blocked (Load failed)\",\"deny_dotdot_encoded\":\"blocked (Load failed)\",\"deny_dotdot_encoded_slash\":\"blocked (Load failed)\",\"deny_symlink_out\":\"blocked (Load failed)\",\"deny_hidden_dir\":\"blocked (Load failed)\",\"deny_hidden_file\":\"blocked (Load failed)\",\"deny_hidden_encoded\":\"blocked (Load failed)\",\"deny_other_page_root\":\"blocked (Load failed)\",\"deny_file_url\":\"blocked (Load failed)\",\"xhr_file_url\":\"blocked\",\"deny_file_iframe\":\"no access\"}"
+process after-results 1443107 proto rss=132272KiB pss=79653KiB
+process after-results 1443123 WebKitNetworkPr rss=51184KiB pss=24433KiB
+process after-results 1443136 bwrap rss=1984KiB pss=254KiB
+process after-results 1443137 bwrap rss=1600KiB pss=315KiB
+process after-results 1443142 xdg-dbus-proxy rss=6160KiB pss=1217KiB
+process after-results 1443150 bwrap rss=2000KiB pss=270KiB
+process after-results 1443151 bwrap rss=1616KiB pss=331KiB
+process after-results 1443154 WebKitWebProces rss=158208KiB pss=106250KiB
+memory after-results processes=8 rss_total=346MiB pss_total=207MiB
+exit 0

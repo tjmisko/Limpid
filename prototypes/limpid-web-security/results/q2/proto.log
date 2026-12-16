@@ -1,0 +1,21 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=true guard=true
+policy navigation limpid-page://p0/q2.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q2.html
+policy response limpid-page://p0/q2.html main-frame-main-resource=true
+policy navigation about:blank type=Other redirect=false gesture=false frame=None -> use
+load-finished Some("limpid-page://p0/q2.html")
+time all-loads-finished 609ms
+policy navigation limpid-page://p0/q2.html#here type=LinkClicked redirect=false gesture=false frame=None -> use
+policy navigation about:srcdoc type=Other redirect=false gesture=false frame=None -> use
+policy navigation about:blank type=Other redirect=false gesture=false frame=None -> use
+result limpid-page://p0/q2.html#here "{\"violations\":[\"script-src-elem https://example.com/q2-not-on-list.js\",\"img-src http://localhost:18723/q2/img\",\"img-src http://localhost:18723/q2/srcset\",\"img-src http://localhost:18723/q2/video-poster\",\"frame-src http://localhost:18723\",\"img-src http://localhost:18723/q2/css-background\",\"media-src http://localhost:18723/q2/video\",\"media-src http://localhost:18723/q2/audio\",\"object-src http://localhost:18723\",\"object-src http://localhost:18723\",\"connect-src http://localhost:18723/q2/fetch\",\"connect-src http://localhost:18723/q2/fetch-no-cors\",\"connect-src http://localhost:18723/q2/xhr\",\"connect-src http://localhost:18723/q2/beacon\",\"connect-src ws://localhost:18723/q2/websocket\",\"connect-src http://localhost:18723/q2/eventsource\",\"img-src http://localhost:18723/q2/new-image\",\"script-src-elem http://localhost:18723/q2/dynamic-script\",\"script-src-elem http://localhost:18723/q2/dynamic-import.js\",\"form-action http://localhost:18723/q2/form\",\"connect-src http://localhost:18723/q2/a-ping\",\"connect-src http://localhost:18723/q2/after-meta-removed\",\"frame-src blob\",\"frame-src blob\",\"frame-src data\",\"frame-src data\"],\"allowed_cdn_script_ran\":true,\"fetch\":\"threw Load failed\",\"fetch_no_cors\":\"threw Load failed\",\"xhr\":\"error\",\"beacon\":\"true\",\"websocket\":\"threw The operation is insecure.\",\"eventsource\":\"threw The operation is insecure.\",\"new_image\":\"error\",\"dynamic_script\":\"error\",\"dynamic_import\":\"threw Importing a module script failed.\",\"form_submit\":\"submitted\",\"a_ping\":\"clicked\",\"meta_csp_removed\":\"threw Load failed\",\"srcdoc_frame_fetch\":\"srcdoc blocked\",\"blob_frame_fetch\":\"timeout\",\"data_frame_fetch\":\"inserted\",\"blob_worker_fetch\":\"blocked\",\"document_write_new_doc\":\"written\",\"service_worker\":\"threw serviceWorker.register() must be called with a script URL whose protocol is either HTTP or HTTPS\",\"webrtc\":\"undefined\"}"
+process after-results 1443353 proto rss=132464KiB pss=79083KiB
+process after-results 1443365 WebKitNetworkPr rss=83008KiB pss=51179KiB
+process after-results 1443375 bwrap rss=2000KiB pss=262KiB
+process after-results 1443376 bwrap rss=1616KiB pss=323KiB
+process after-results 1443377 xdg-dbus-proxy rss=6176KiB pss=1219KiB
+process after-results 1443380 bwrap rss=2000KiB pss=270KiB
+process after-results 1443381 bwrap rss=1616KiB pss=331KiB
+process after-results 1443386 WebKitWebProces rss=169568KiB pss=115955KiB
+memory after-results processes=8 rss_total=389MiB pss_total=242MiB
+exit 0

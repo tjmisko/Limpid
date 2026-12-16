@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q2 csp</title>
+<!-- The page tries to loosen the policy. A second policy can only add limits. -->
+<meta http-equiv="Content-Security-Policy" content="default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src *; img-src *; frame-src *; form-action *">
+<link rel=stylesheet href="http://localhost:18723/q2/stylesheet">
+<link rel=prefetch href="http://localhost:18723/q2/prefetch">
+<link rel=preload as=fetch crossorigin href="http://localhost:18723/q2/preload">
+<link rel=preconnect href="http://localhost:18723">
+<link rel=icon href="http://localhost:18723/q2/icon">
+<style>
+@font-face { font-family: X; src: url(http://localhost:18723/q2/font); }
+#bg { background-image: url(http://localhost:18723/q2/css-background); font-family: X; }
+</style>
+<script src="http://localhost:18723/q2/script"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+<script src="https://example.com/q2-not-on-list.js"></script>
+</head><body>
+<div id=bg>background</div>
+<img src="http://localhost:18723/q2/img">
+<img srcset="http://localhost:18723/q2/srcset 1x">
+<video poster="http://localhost:18723/q2/video-poster" src="http://localhost:18723/q2/video"></video>
+<audio src="http://localhost:18723/q2/audio" preload=auto></audio>
+<object data="http://localhost:18723/q2/object"></object>
+<embed src="http://localhost:18723/q2/embed">
+<iframe src="http://localhost:18723/q2/iframe"></iframe>
+<iframe name=sink></iframe>
+<form id=form action="http://localhost:18723/q2/form" target=sink><input name=a value=1></form>
+<a id=ping href="#here" ping="http://localhost:18723/q2/a-ping">ping</a>
+<pre id=results></pre>
+<script>
+const R = { violations: [] };
+addEventListener('securitypolicyviolation', (e) => R.violations.push(e.violatedDirective + ' ' + e.blockedURI));
+const T = 'http://localhost:18723/q2/';
+async function tryIt(name, fn) { try { R[name] = String(await fn()); } catch (e) { R[name] = 'threw ' + e.message; } }
+addEventListener('load', async () => {
+  R.allowed_cdn_script_ran = typeof window._ === 'function';
+  await tryIt('fetch', async () => (await fetch(T + 'fetch')).status);
+  await tryIt('fetch_no_cors', async () => (await fetch(T + 'fetch-no-cors', { mode: 'no-cors' })).type);
+  await tryIt('xhr', () => new Promise((res) => { const x = new XMLHttpRequest(); x.onload = () => res('loaded'); x.onerror = () => res('error'); x.open('GET', T + 'xhr'); x.send(); }));
+  await tryIt('beacon', () => navigator.sendBeacon(T + 'beacon', 'x'));
+  await tryIt('websocket', () => new Promise((res) => { const w = new WebSocket('ws://localhost:18723/q2/websocket'); w.onerror = () => res('error'); w.onopen = () => res('open'); setTimeout(() => res('timeout'), 1000); }));
+  await tryIt('eventsource', () => new Promise((res) => { const s = new EventSource(T + 'eventsource'); s.onerror = () => { s.close(); res('error'); }; setTimeout(() => res('timeout'), 1000); }));
+  await tryIt('new_image', () => new Promise((res) => { const i = new Image(); i.onload = () => res('load'); i.onerror = () => res('error'); i.src = T + 'new-image'; }));
+  await tryIt('dynamic_script', () => new Promise((res) => { const s = document.createElement('script'); s.onload = () => res('load'); s.onerror = () => res('error'); s.src = T + 'dynamic-script'; document.head.append(s); }));
+  await tryIt('dynamic_import', async () => { await import(T + 'dynamic-import.js'); return 'loaded'; });
+  await tryIt('form_submit', () => { document.getElementById('form').submit(); return 'submitted'; });
+  await tryIt('a_ping', () => { document.getElementById('ping').click(); return 'clicked'; });
+  await tryIt('meta_csp_removed', () => { document.querySelector('meta[http-equiv]').remove(); return fetch(T + 'after-meta-removed').then((r) => r.status); });
+  await tryIt('srcdoc_frame_fetch', () => new Promise((res) => { const f = document.createElement('iframe'); f.srcdoc = '<script>fetch("' + T + 'srcdoc-fetch").then(()=>parent.postMessage("srcdoc ok","*"),()=>parent.postMessage("srcdoc blocked","*"))<\/script>'; addEventListener('message', (e) => res(e.data), { once: true }); document.body.append(f); setTimeout(() => res('timeout'), 1000); }));
+  await tryIt('blob_frame_fetch', () => new Promise((res) => { const b = new Blob(['<script>fetch("' + T + 'blob-fetch").then(()=>parent.postMessage("blob ok","*"),()=>parent.postMessage("blob blocked","*"))<\/script>'], { type: 'text/html' }); const f = document.createElement('iframe'); f.src = URL.createObjectURL(b); addEventListener('message', (e) => res(e.data), { once: true }); document.body.append(f); setTimeout(() => res('timeout'), 1000); }));
+  await tryIt('data_frame_fetch', () => new Promise((res) => { const f = document.createElement('iframe'); f.src = 'data:text/html,<script>fetch("' + T + 'data-fetch")<\/script>'; document.body.append(f); setTimeout(() => res('inserted'), 500); }));
+  await tryIt('blob_worker_fetch', () => new Promise((res) => { const b = new Blob(['fetch("' + T + 'worker-fetch").then(()=>postMessage("ok"),()=>postMessage("blocked"))'], { type: 'text/javascript' }); const w = new Worker(URL.createObjectURL(b)); w.onmessage = (e) => res(e.data); w.onerror = () => res('worker error'); setTimeout(() => res('timeout'), 1000); }));
+  await tryIt('document_write_new_doc', () => new Promise((res) => { const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.open(); f.contentDocument.write('<img src="' + T + 'document-write-img">'); f.contentDocument.close(); setTimeout(() => res('written'), 500); }));
+  await tryIt('service_worker', async () => { if (!navigator.serviceWorker) return 'no API'; await navigator.serviceWorker.register('sw.js'); return 'registered'; });
+  await tryIt('webrtc', () => typeof RTCPeerConnection);
+  await new Promise((r) => setTimeout(r, 1000));
+  document.getElementById('results').textContent = JSON.stringify(R);
+  document.documentElement.dataset.done = '1';
+});
+</script>
+</body></html>

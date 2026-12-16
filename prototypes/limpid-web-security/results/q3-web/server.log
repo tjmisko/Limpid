@@ -1,0 +1,3 @@
+18722 GET /q3-web.html
+18722 GET /redirect?to=http://localhost:18723/q3/web-redirect-to-other-site
+18722 GET /landed.html

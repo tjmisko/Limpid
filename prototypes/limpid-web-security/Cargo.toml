@@ -1,0 +1,16 @@
+[package]
+name = "limpid-web-security-proto"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway prototype for issue #22. Not a member of the Limpid workspace:
+# the empty [workspace] table keeps it out, so limpid and limpid-view never
+# see these dependencies.
+[workspace]
+
+[dependencies]
+webkit6 = { version = "0.6.1", features = ["v2_50"] }
+# webkit6 0.6.1 names gtk::Accessible, which gtk4 0.11 only has with a
+# version feature; the old limpid-host used the same.
+gtk4 = { version = "0.11.5", features = ["v4_20"] }

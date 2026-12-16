@@ -1,0 +1,38 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=false guard=true
+policy navigation limpid-page://p0/q3.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q3.html
+policy response limpid-page://p0/q3.html main-frame-main-resource=true -> default
+policy navigation http://localhost:18723/q3/iframe-src type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation limpid-page://p0/sub/frame.html type=Other redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/sub/frame.html
+policy response limpid-page://p0/sub/frame.html main-frame-main-resource=false -> default
+scheme serve limpid-page://p0/css/style.css
+scheme serve limpid-page://p0/css/imported.css
+policy navigation http://localhost:18723/q3/link type=LinkClicked redirect=false gesture=false frame=None -> ignore (would open in browser)
+load-finished Some("limpid-page://p0/q3.html")
+time all-loads-finished 170ms
+policy navigation limpid-page://p0/q1.html type=LinkClicked redirect=false gesture=false frame=None -> use
+scheme serve limpid-page://p0/q1.html
+policy response limpid-page://p0/q1.html main-frame-main-resource=true -> ignore (would open as its own page)
+load-finished Some("limpid-page://p0/q3.html")
+policy navigation http://localhost:18723/q3/location-assign type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/location-href type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/location-replace type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/form-get?a=1 type=FormSubmitted redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/form-post type=FormSubmitted redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/top-from-frame type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/frame-self-navigate type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/dynamic-iframe type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/js-meta-refresh type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation data:text/html,<img src="http://localhost:18723/q3/data-url-img"> type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+result limpid-page://p0/q3.html#pushed "{\"steps\":[\"link_click\",\"link_target_blank\",\"link_same_folder\",\"location_assign\",\"location_href\",\"location_replace\",\"form_get\",\"form_post\",\"window_open\",\"window_open_blank_then_navigate\",\"top_location_from_frame\",\"named_frame_navigate\",\"dynamic_frame\",\"js_meta_refresh\",\"history_push\",\"data_url_top\",\"javascript_url\"],\"window_open_returned\":\"null\",\"blank_popup\":\"null\",\"still_here\":\"limpid-page://p0/q3.html#pushed\"}"
+process after-results 1447076 proto rss=131568KiB pss=78844KiB
+process after-results 1447089 WebKitNetworkPr rss=55984KiB pss=27702KiB
+process after-results 1447099 bwrap rss=1984KiB pss=262KiB
+process after-results 1447100 bwrap rss=1616KiB pss=323KiB
+process after-results 1447101 xdg-dbus-proxy rss=6144KiB pss=1184KiB
+process after-results 1447105 bwrap rss=2016KiB pss=279KiB
+process after-results 1447106 bwrap rss=1616KiB pss=323KiB
+process after-results 1447114 WebKitWebProces rss=156000KiB pss=103556KiB
+memory after-results processes=8 rss_total=348MiB pss_total=207MiB
+exit 0

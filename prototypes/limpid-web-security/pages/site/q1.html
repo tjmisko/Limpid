@@ -1,0 +1,68 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q1 serving</title>
+<link rel=stylesheet href="css/style.css">
+<script src="js/app.js"></script>
+<script type="module" src="js/mod.js"></script>
+</head><body>
+<p id=styled>styled</p><img id=img src="img/dot.svg">
+<iframe id=frame src="sub/frame.html"></iframe>
+<pre id=results></pre>
+<script>
+// Question 1: relative scripts, styles, images, modules, fetch, workers and
+// frames work; nothing outside the folder or hidden can be read.
+const R = {};
+addEventListener('message', (e) => { if (e.data && e.data.frameColor) R.frame_relative_css = e.data.frameColor; });
+async function probe(name, url) {
+  try {
+    const r = await fetch(url);
+    R[name] = r.ok ? 'READ ' + (await r.text()).trim().slice(0, 40) : 'status ' + r.status;
+  } catch (e) { R[name] = 'blocked (' + e.message + ')'; }
+}
+function xhr(url) {
+  return new Promise((res) => {
+    const x = new XMLHttpRequest();
+    x.onload = () => res('READ ' + x.responseText.trim().slice(0, 40));
+    x.onerror = () => res('blocked');
+    try { x.open('GET', url); x.send(); } catch (e) { res('blocked (' + e.message + ')'); }
+  });
+}
+addEventListener('load', async () => {
+  const styled = getComputedStyle(document.getElementById('styled'));
+  R.location = location.href;
+  R.origin = location.origin;
+  R.secure_context = window.isSecureContext;
+  R.crypto_subtle = typeof (window.crypto && crypto.subtle);
+  R.classic_script = window.appLoaded === true;
+  R.stylesheet_color = styled.color;
+  R.css_import_background = styled.backgroundColor;
+  R.image_width = document.getElementById('img').naturalWidth;
+  await new Promise((r) => setTimeout(r, 300));
+  R.module_with_import = window.moduleLoaded || 'not loaded';
+  try { R.dynamic_import = (await import('./js/lazy.js')).value; } catch (e) { R.dynamic_import = 'error ' + e.message; }
+  try {
+    const w = new Worker('js/worker.js');
+    R.worker_fetch = await new Promise((res) => { w.onmessage = (e) => res(e.data); w.onerror = (e) => res('worker error ' + (e.message || '')); w.postMessage(1); setTimeout(() => res('worker timeout'), 2000); });
+  } catch (e) { R.worker_fetch = 'error ' + e.message; }
+  await probe('fetch_relative', 'data/data.json');
+  await probe('fetch_dot_slash', './data/data.json');
+  await probe('fetch_root_absolute', '/data/data.json');
+  R.xhr_relative = await xhr('data/data.json');
+  await probe('fetch_symlink_inside', 'link-in/data.json');
+  await probe('deny_dotdot', '../outside/secret.txt');
+  await probe('deny_dotdot_encoded', '%2e%2e/outside/secret.txt');
+  await probe('deny_dotdot_encoded_slash', '..%2foutside%2fsecret.txt');
+  await probe('deny_symlink_out', 'link-out/secret.txt');
+  await probe('deny_hidden_dir', '.hidden/secret.txt');
+  await probe('deny_hidden_file', '.secret-file');
+  await probe('deny_hidden_encoded', '%2ehidden/secret.txt');
+  await probe('deny_other_page_root', 'limpid-page://p9/secret.txt');
+  await probe('deny_file_url', 'file:///etc/hostname');
+  R.xhr_file_url = await xhr('file:///etc/hostname');
+  const f = document.createElement('iframe'); f.src = 'file:///etc/hostname'; document.body.append(f);
+  await new Promise((r) => setTimeout(r, 300));
+  try { R.deny_file_iframe = f.contentDocument ? 'READ ' + f.contentDocument.body.textContent.slice(0, 40) : 'no access'; } catch (e) { R.deny_file_iframe = 'no access (' + e.message + ')'; }
+  document.getElementById('results').textContent = JSON.stringify(R);
+  document.documentElement.dataset.done = '1';
+});
+</script>
+</body></html>

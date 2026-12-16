@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q3 meta refresh</title>
+<meta http-equiv="refresh" content="0;url=http://localhost:18723/q3/meta-refresh">
+</head><body><pre id=results></pre>
+<script>
+// Question 3: a static meta refresh, alone so no other navigation cancels it.
+setTimeout(() => { document.getElementById('results').textContent = JSON.stringify({ still_here: location.href }); document.documentElement.dataset.done = '1'; }, 1500);
+</script>
+</body></html>

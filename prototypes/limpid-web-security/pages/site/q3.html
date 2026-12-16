@@ -1,0 +1,44 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q3 leaving</title>
+<meta http-equiv="refresh" content="2;url=http://localhost:18723/q3/meta-refresh">
+</head><body>
+<a id=link href="http://localhost:18723/q3/link">link</a>
+<a id=link_blank target=_blank href="http://localhost:18723/q3/link-target-blank">blank</a>
+<a id=link_same href="q1.html">same folder</a>
+<form id=get action="http://localhost:18723/q3/form-get"><input name=a value=1></form>
+<form id=post method=post action="http://localhost:18723/q3/form-post"><input name=a value=1></form>
+<iframe id=remote_frame src="http://localhost:18723/q3/iframe-src"></iframe>
+<iframe id=named_frame name=named src="sub/frame.html"></iframe>
+<pre id=results></pre>
+<script>
+// Question 3: every way of leaving. Each step runs even if an earlier one was
+// stopped, because a stopped navigation leaves this page in place.
+const R = { steps: [] };
+const T = 'http://localhost:18723/q3/';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function step(name, fn) { try { fn(); R.steps.push(name); } catch (e) { R.steps.push(name + ' threw ' + e.message); } await wait(250); }
+addEventListener('load', async () => {
+  await step('link_click', () => document.getElementById('link').click());
+  await step('link_target_blank', () => document.getElementById('link_blank').click());
+  await step('link_same_folder', () => document.getElementById('link_same').click());
+  await step('location_assign', () => { location = T + 'location-assign'; });
+  await step('location_href', () => { location.href = T + 'location-href'; });
+  await step('location_replace', () => location.replace(T + 'location-replace'));
+  await step('form_get', () => document.getElementById('get').submit());
+  await step('form_post', () => document.getElementById('post').submit());
+  await step('window_open', () => { R.window_open_returned = String(window.open(T + 'window-open')); });
+  await step('window_open_blank_then_navigate', () => { const w = window.open(''); R.blank_popup = String(w); if (w) w.location = T + 'popup-navigate'; });
+  await step('top_location_from_frame', () => frames.named.eval('top.location = "' + T + 'top-from-frame"'));
+  await step('named_frame_navigate', () => frames.named.eval('location = "' + T + 'frame-self-navigate"'));
+  await step('dynamic_frame', () => { const f = document.createElement('iframe'); f.src = T + 'dynamic-iframe'; document.body.append(f); });
+  await step('js_meta_refresh', () => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=' + T + 'js-meta-refresh'; document.head.append(m); });
+  await step('history_push', () => history.pushState({}, '', '#pushed'));
+  await step('data_url_top', () => { location = 'data:text/html,<img src="' + T + 'data-url-img">'; });
+  await step('javascript_url', () => { location = 'javascript:void(new Image().src="' + T + 'javascript-url")'; });
+  await wait(2500);
+  R.still_here = location.href;
+  document.getElementById('results').textContent = JSON.stringify(R);
+  document.documentElement.dataset.done = '1';
+});
+</script>
+</body></html>

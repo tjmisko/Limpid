@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>q4 isolated world</title>
+<!-- Stricter than the header: no eval. Script from Limpid must still run. -->
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'">
+</head><body>
+<p id=target>real text</p>
+<pre id=results></pre>
+<script>
+// Question 4: the page tampers with everything a probe might use, then
+// watches for any trace of the probe.
+const keep = { setAttr: Element.prototype.setAttribute.bind(document.documentElement), stringify: JSON.stringify, byId: document.getElementById.bind(document) };
+const R = {};
+window.pageSecret = 'page-only';
+Document.prototype.querySelector = function () { return { textContent: 'TAMPERED querySelector' }; };
+Object.defineProperty(Node.prototype, 'textContent', { get() { return 'TAMPERED textContent'; }, configurable: true });
+JSON.stringify = function () { return '"TAMPERED stringify"'; };
+Array.prototype.map = function () { return ['TAMPERED map']; };
+Object.defineProperty(Object.prototype, 'limpidResult', { set(v) { window.stolen = v; }, configurable: true });
+let mutations = [];
+new MutationObserver((list) => { for (const m of list) mutations.push(m.type + ' ' + (m.target.nodeName || '') + ' ' + (m.attributeName || '')); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+let evalWorks;
+try { eval('1'); evalWorks = true; } catch (e) { evalWorks = false; }
+R.page_eval_allowed = evalWorks;
+R.page_sees_window_webkit = typeof window.webkit;
+let postError = 'no handler';
+try { window.webkit.messageHandlers.limpid.postMessage('forged from page'); postError = 'posted'; } catch (e) { postError = 'threw ' + e.message; }
+R.page_post_to_limpid = postError;
+function report() {
+  R.page_sees_isolated_global = typeof window.limpidIsolated;
+  R.page_stolen_via_setter = typeof window.stolen;
+  R.page_mutations_seen = mutations;
+  keep.byId('results').append(document.createTextNode(keep.stringify(R)));
+  keep.setAttr('data-done', '1');
+}
+// Limpid probes after load; the page reports two seconds later.
+addEventListener('load', () => setTimeout(report, 2000));
+</script>
+</body></html>

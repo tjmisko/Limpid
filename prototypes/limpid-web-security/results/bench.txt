@@ -1,0 +1,15 @@
+one-page mapped=80ms painted=108ms loaded=167ms processes=8 rss_total=338MiB pss_total=206MiB
+one-page mapped=93ms painted=117ms loaded=184ms processes=8 rss_total=338MiB pss_total=206MiB
+one-page mapped=89ms painted=116ms loaded=176ms processes=8 rss_total=338MiB pss_total=206MiB
+one-page mapped=97ms painted=130ms loaded=188ms processes=8 rss_total=338MiB pss_total=205MiB
+one-page mapped=82ms painted=107ms loaded=183ms processes=8 rss_total=338MiB pss_total=205MiB
+three-pages mapped=98ms painted=180ms loaded=294ms processes=20 rss_total=673MiB pss_total=287MiB
+three-pages mapped=111ms painted=170ms loaded=257ms processes=20 rss_total=662MiB pss_total=276MiB
+three-pages mapped=85ms painted=149ms loaded=215ms processes=20 rss_total=662MiB pss_total=276MiB
+three-pages mapped=91ms painted=148ms loaded=210ms processes=20 rss_total=663MiB pss_total=277MiB
+three-pages mapped=90ms painted=144ms loaded=213ms processes=20 rss_total=662MiB pss_total=277MiB
+three-pages-shared-process mapped=86ms painted=126ms loaded=194ms processes=8 rss_total=363MiB pss_total=227MiB
+three-pages-shared-process mapped=90ms painted=133ms loaded=203ms processes=8 rss_total=351MiB pss_total=216MiB
+three-pages-shared-process mapped=111ms painted=145ms loaded=208ms processes=8 rss_total=351MiB pss_total=216MiB
+three-pages-shared-process mapped=83ms painted=130ms loaded=198ms processes=8 rss_total=363MiB pss_total=227MiB
+three-pages-shared-process mapped=89ms painted=126ms loaded=190ms processes=8 rss_total=351MiB pss_total=216MiB

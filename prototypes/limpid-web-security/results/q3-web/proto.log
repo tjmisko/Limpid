@@ -1,0 +1,26 @@
+webkitgtk 2.54.3 gtk 4.22.5 mode=Probe csp=true guard=true
+policy navigation http://127.0.0.1:18722/q3-web.html type=Other redirect=false gesture=false frame=None -> use
+policy response http://127.0.0.1:18722/q3-web.html main-frame-main-resource=true -> default
+policy navigation http://localhost:18723/q3/web-cross-site-iframe type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/web-link-other-site type=LinkClicked redirect=false gesture=false frame=None -> ignore (would open in browser)
+load-finished Some("http://127.0.0.1:18722/q3-web.html")
+time all-loads-finished 144ms
+policy navigation http://localhost:18723/q3/web-location-other-site type=Other redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://localhost:18723/q3/web-form-other-site? type=FormSubmitted redirect=false gesture=false frame=None -> ignore (would open in browser)
+policy navigation http://127.0.0.1:18722/redirect?to=http://localhost:18723/q3/web-redirect-to-other-site type=Other redirect=false gesture=false frame=None -> use
+policy navigation http://localhost:18723/q3/web-redirect-to-other-site type=Other redirect=true gesture=false frame=None -> ignore (would open in browser)
+load-finished Some("http://127.0.0.1:18722/q3-web.html")
+policy navigation http://127.0.0.1:18722/landed.html type=Other redirect=false gesture=false frame=None -> use
+policy response http://127.0.0.1:18722/landed.html main-frame-main-resource=true -> default
+load-finished Some("http://127.0.0.1:18722/landed.html")
+result http://127.0.0.1:18722/landed.html "{\"landed_same_site\":\"http://127.0.0.1:18722/landed.html\",\"referrer\":\"http://127.0.0.1:18722/q3-web.html\"}"
+process after-results 1455614 proto rss=132656KiB pss=79432KiB
+process after-results 1455626 WebKitNetworkPr rss=57248KiB pss=28516KiB
+process after-results 1455636 bwrap rss=1984KiB pss=247KiB
+process after-results 1455637 bwrap rss=1600KiB pss=312KiB
+process after-results 1455638 xdg-dbus-proxy rss=6144KiB pss=1212KiB
+process after-results 1455641 bwrap rss=2016KiB pss=271KiB
+process after-results 1455642 bwrap rss=1632KiB pss=336KiB
+process after-results 1455647 WebKitWebProces rss=150912KiB pss=97938KiB
+memory after-results processes=8 rss_total=345MiB pss_total=203MiB
+exit 0
