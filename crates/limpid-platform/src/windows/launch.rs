@@ -10,9 +10,36 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 pub(crate) const DETACHED_FLAGS: u32 = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
 
 pub fn detached(program: impl AsRef<OsStr>) -> Command {
+    keep_own_stdio_from_children();
     let mut command = Command::new(program);
     command.creation_flags(DETACHED_FLAGS);
     command
+}
+
+/// Make this process's own stdin, stdout and stderr handles not inheritable.
+///
+/// Windows gives a new process every inheritable handle of its parent, not
+/// only the three it is told to use. When this process's output is a pipe
+/// (a caller reading `limpid`'s output, as a test or an agent does), a
+/// detached viewer would hold that pipe open for as long as it runs, and the
+/// caller would wait for it. A child that is meant to share these handles
+/// still gets them: `Stdio::inherit` hands over a fresh copy.
+fn keep_own_stdio_from_children() {
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+        System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+    };
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: plain calls on this process's own standard handles; a
+        // missing one (null or invalid) is skipped.
+        unsafe {
+            let handle = GetStdHandle(which);
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                continue;
+            }
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+        }
+    }
 }
 
 /// `script` through `cmd /S /C "<script>"`. `arg` would quote the script for
@@ -127,6 +154,32 @@ mod tests {
         env.set("COMSPEC", "");
         let output = user_shell("echo empty").output().unwrap();
         assert_eq!(text(&output.stdout), "empty");
+    }
+
+    #[test]
+    fn should_not_let_a_detached_child_hold_the_callers_output_open() {
+        use windows_sys::Win32::{
+            Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT},
+            System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE},
+        };
+        let _ = detached("cmd");
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let mut flags = 0u32;
+            // SAFETY: reads the flags of this process's own handle.
+            let known = unsafe { GetHandleInformation(GetStdHandle(which), &mut flags) };
+            if known == 0 {
+                // No such handle here (a GUI test runner): nothing to leak.
+                continue;
+            }
+            assert_eq!(flags & HANDLE_FLAG_INHERIT, 0, "handle {which}");
+        }
+    }
+
+    #[test]
+    fn should_still_capture_a_childs_output_after_detaching_one() {
+        let _ = detached("cmd");
+        let output = shell("echo still here").output().unwrap();
+        assert_eq!(text(&output.stdout), "still here");
     }
 
     #[test]
