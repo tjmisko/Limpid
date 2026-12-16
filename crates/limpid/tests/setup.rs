@@ -1,11 +1,11 @@
 //! `limpid setup claude` against a made-up home directory. Every run gets its
 //! own HOME, CLAUDE_CONFIG_DIR and XDG_DATA_HOME, so the settings of whoever
 //! runs the tests are never read or written.
-#![cfg(unix)]
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicU32, Ordering},
@@ -15,6 +15,13 @@ use serde_json::Value;
 
 const PLUGIN_DIRS: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 const NEXT_STEP: &str = "Restart Claude Code, then type /read.";
+/// What separates the folders in `CLAUDE_CODE_PLUGIN_DIRS` on this OS.
+const SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
+/// `text` as a JSON string, quotes included: a Windows path's `\` doubles.
+fn json(text: &str) -> String {
+    serde_json::to_string(text).unwrap()
+}
 const PLUGIN_FILES: [&str; 4] = [
     ".claude-plugin/plugin.json",
     "hooks/hooks.json",
@@ -64,6 +71,10 @@ impl Home {
     fn plugin(&self) -> PathBuf {
         match &self.data {
             Some(data) => data.join("limpid/integrations/claude-code"),
+            // Where the data directory falls back to under the home.
+            None if cfg!(windows) => self
+                .root
+                .join("AppData/Local/limpid/integrations/claude-code"),
             None => self
                 .root
                 .join(".local/share/limpid/integrations/claude-code"),
@@ -93,15 +104,15 @@ impl Home {
         command
             .arg("setup")
             .args(args)
-            .env("HOME", &self.root)
+            .env(limpid_platform::dirs::HOME, &self.root)
             .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("XDG_DATA_HOME")
+            .env_remove(limpid_platform::dirs::DATA_HOME)
             .env_remove(PLUGIN_DIRS);
         if let Some(config) = &self.config {
             command.env("CLAUDE_CONFIG_DIR", config);
         }
         if let Some(data) = &self.data {
-            command.env("XDG_DATA_HOME", data);
+            command.env(limpid_platform::dirs::DATA_HOME, data);
         }
         Run::from(command.output().unwrap())
     }
@@ -194,6 +205,7 @@ fn assert_plugin_matches_the_repository(plugin: &Path) {
     }
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
@@ -206,13 +218,14 @@ fn should_create_settings_with_only_the_env_key_when_there_is_no_claude_director
     assert_eq!(
         home.read_settings(),
         format!(
-            "{{\n  \"env\": {{\n    \"{PLUGIN_DIRS}\": \"{}\"\n  }}\n}}\n",
-            home.plugin_text()
+            "{{\n  \"env\": {{\n    \"{PLUGIN_DIRS}\": {}\n  }}\n}}\n",
+            json(&home.plugin_text())
         )
     );
     assert!(Path::new(&home.plugin_dirs()).is_absolute());
     assert_plugin_matches_the_repository(&home.plugin());
     assert!(!home.backup().exists(), "nothing existed to back up");
+    #[cfg(unix)]
     assert_eq!(mode(&home.settings()), 0o600);
 }
 
@@ -223,7 +236,7 @@ fn should_keep_every_other_key_in_its_order_when_settings_already_have_an_env_ob
     home.write_settings(before);
     home.run(&["claude"]).succeeded();
     let after = home.read_settings();
-    let added = format!(",\n    \"{PLUGIN_DIRS}\": \"{}\"", home.plugin_text());
+    let added = format!(",\n    \"{PLUGIN_DIRS}\": {}", json(&home.plugin_text()));
     assert_eq!(
         after,
         before.replace(
@@ -331,7 +344,7 @@ fn assert_settings_are_refused(name: &str, settings: &str, problem: &str) {
     );
     assert!(
         run.stderr
-            .contains(&format!("\"{PLUGIN_DIRS}\": \"{}\"", home.plugin_text())),
+            .contains(&format!("\"{PLUGIN_DIRS}\": {}", json(&home.plugin_text()))),
         "{}",
         run.stderr
     );
@@ -409,12 +422,13 @@ fn should_append_after_the_existing_directory_when_a_different_one_is_set() {
     .unwrap();
     let other = other.to_str().unwrap();
     home.write_settings(&format!(
-        "{{\n  \"env\": {{\n    \"{PLUGIN_DIRS}\": \"{other}\"\n  }}\n}}\n"
+        "{{\n  \"env\": {{\n    \"{PLUGIN_DIRS}\": {}\n  }}\n}}\n",
+        json(other)
     ));
     home.run(&["claude"]).succeeded();
     assert_eq!(
         home.plugin_dirs(),
-        format!("{other}:{}", home.plugin_text())
+        format!("{other}{SEPARATOR}{}", home.plugin_text())
     );
     let check = home.run(&["claude", "--check"]);
     assert!(check.ok, "{}", check.stdout);
@@ -422,7 +436,7 @@ fn should_append_after_the_existing_directory_when_a_different_one_is_set() {
     assert!(again.stdout.contains("nothing was changed"));
     assert_eq!(
         home.plugin_dirs(),
-        format!("{other}:{}", home.plugin_text())
+        format!("{other}{SEPARATOR}{}", home.plugin_text())
     );
 }
 
@@ -430,8 +444,8 @@ fn should_append_after_the_existing_directory_when_a_different_one_is_set() {
 fn should_change_nothing_when_the_existing_value_is_already_this_path() {
     let home = Home::new("same");
     let settings = format!(
-        "{{\"env\":{{\"{PLUGIN_DIRS}\":\"{}\"}},\"model\":\"opus\"}}",
-        home.plugin_text()
+        "{{\"env\":{{\"{PLUGIN_DIRS}\":{}}},\"model\":\"opus\"}}",
+        json(&home.plugin_text())
     );
     home.write_settings(&settings);
     let run = home.run(&["claude"]).succeeded();
@@ -475,6 +489,8 @@ fn should_leave_settings_alone_when_they_name_another_copy_of_the_plugin() {
     assert!(check.stdout.contains(checkout.to_str().unwrap()));
 }
 
+// Symbolic links need a privilege or developer mode on Windows.
+#[cfg(unix)]
 #[test]
 fn should_write_through_the_link_and_keep_it_when_settings_are_a_symlink() {
     let home = Home::new("symlink");
@@ -506,6 +522,7 @@ fn should_write_through_the_link_and_keep_it_when_settings_are_a_symlink() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn should_refuse_when_settings_are_a_link_to_nothing() {
     let home = Home::new("dangling");
@@ -522,7 +539,7 @@ fn should_give_a_clear_error_and_change_nothing_when_settings_are_read_only() {
     let home = Home::new("read-only");
     let before = "{\"model\": \"opus\"}\n";
     home.write_settings(before);
-    fs::set_permissions(home.settings(), fs::Permissions::from_mode(0o444)).unwrap();
+    set_read_only(&home.settings(), true);
     let run = home.run(&["claude"]).failed();
     assert!(run.stderr.contains("is read-only"), "{}", run.stderr);
     assert!(
@@ -532,10 +549,25 @@ fn should_give_a_clear_error_and_change_nothing_when_settings_are_read_only() {
     );
     assert!(run.stderr.contains(PLUGIN_DIRS), "{}", run.stderr);
     assert_eq!(home.read_settings(), before);
-    assert_eq!(mode(&home.settings()), 0o444);
+    assert!(
+        fs::metadata(home.settings())
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
     assert!(!home.backup().exists());
+    // Windows will not delete a read-only file.
+    set_read_only(&home.settings(), false);
 }
 
+fn set_read_only(path: &Path, read_only: bool) {
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(read_only);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+// A read-only folder on Windows still takes new files.
+#[cfg(unix)]
 #[test]
 fn should_give_a_clear_error_when_the_settings_directory_is_read_only() {
     let home = Home::new("read-only-dir");
@@ -552,6 +584,7 @@ fn should_give_a_clear_error_when_the_settings_directory_is_read_only() {
     assert_eq!(home.read_settings(), before);
 }
 
+#[cfg(unix)]
 #[test]
 fn should_keep_the_permissions_of_the_settings_file_when_editing_it() {
     for permissions in [0o600, 0o640, 0o644] {
@@ -633,9 +666,13 @@ fn should_treat_an_empty_settings_file_as_having_no_settings() {
 #[test]
 fn should_refuse_when_the_plugin_folder_path_holds_the_separator() {
     let mut home = Home::new("separator");
-    home.data = Some(home.root.join("data:dir"));
+    home.data = Some(home.root.join(format!("data{SEPARATOR}dir")));
     let run = home.run(&["claude"]).failed();
-    assert!(run.stderr.contains("\":\""), "{}", run.stderr);
+    assert!(
+        run.stderr.contains(&format!("\"{SEPARATOR}\"")),
+        "{}",
+        run.stderr
+    );
     assert!(!home.config_dir().exists());
 }
 
