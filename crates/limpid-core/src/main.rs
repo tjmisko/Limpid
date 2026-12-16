@@ -11,7 +11,6 @@ use std::{
     error::Error,
     io::Read,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 fn main() {
