@@ -55,6 +55,18 @@ jobs:
       - run: cargo nextest run --workspace --no-fail-fast
         timeout-minutes: 40
 
+  # The three programs as a Windows user builds them: MSVC, release, locked.
+  # After the tests, so only one Windows runner works at a time.
+  windows-release:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p limpid -p limpid-core -p limpid-view
+      - run: target/release/limpid.exe --help
+        shell: bash
+
   # Type-check the whole workspace for Windows from Linux; warnings fail.
   windows-check:
     runs-on: ubuntu-latest
