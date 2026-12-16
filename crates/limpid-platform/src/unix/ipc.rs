@@ -43,7 +43,7 @@ impl Iterator for Incoming<'_> {
     }
 }
 
-pub fn address(path: &Path) -> io::Result<Name<'static>> {
+fn address(path: &Path) -> io::Result<Name<'static>> {
     path.to_path_buf().to_fs_name::<GenericFilePath>()
 }
 
