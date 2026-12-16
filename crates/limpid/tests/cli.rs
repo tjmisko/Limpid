@@ -126,7 +126,7 @@ fn should_hand_the_first_file_and_the_whole_argument_list_when_given_several() {
 /// Run `limpid` in `cwd` with `args` against a fake viewer socket in
 /// `runtime`, and return the one frame the launcher sent it.
 fn pick_frame(runtime: &Path, cwd: &Path, args: &[&str]) -> String {
-    let listener = ipc::bind(view_socket_path(runtime, Scheme::Dark)).unwrap();
+    let listener = ipc::bind(&view_socket_path(runtime, Scheme::Dark)).unwrap();
     let frame = std::thread::spawn(move || {
         // The launcher first connects only to see that the viewer is up.
         loop {
@@ -203,7 +203,10 @@ fn should_resolve_a_relative_directory_against_the_callers_directory() {
     fs::create_dir_all(directory.join("notes/sub")).unwrap();
     let frame = pick_frame(&directory, &directory.join("notes"), &["sub/"]);
     let value: serde_json::Value = serde_json::from_str(frame.trim()).unwrap();
-    assert_eq!(value["dir"], serde_json::json!(directory.join("notes/sub")));
+    assert_eq!(
+        value["dir"],
+        serde_json::json!(directory.join("notes").join("sub"))
+    );
     assert_eq!(value["dir_only"], serde_json::json!(true));
     fs::remove_dir_all(directory).unwrap();
 }
@@ -412,7 +415,12 @@ fn missing_markdown_fails_fast() {
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.to_lowercase().contains("no such file"), "{stderr}");
+    // Unix says "No such file", Windows "cannot find the file".
+    let stderr = stderr.to_lowercase();
+    assert!(
+        stderr.contains("no such file") || stderr.contains("cannot find"),
+        "{stderr}"
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -589,7 +597,7 @@ fn run_limpid_isolated(scratch: &Path, cwd: &Path, args: &[&str]) -> std::proces
 /// Run `limpid` isolated in `scratch` against a fake viewer socket for
 /// `scheme`, and return the one frame the launcher sent it.
 fn isolated_frame(scratch: &Path, scheme: Scheme, args: &[&str]) -> serde_json::Value {
-    let listener = ipc::bind(view_socket_path(scratch, scheme)).unwrap();
+    let listener = ipc::bind(&view_socket_path(scratch, scheme)).unwrap();
     let receiver = std::thread::spawn(move || {
         // The launcher first connects only to see that the viewer is up.
         loop {
