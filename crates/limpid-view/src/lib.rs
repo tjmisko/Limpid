@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod buffers;
 pub mod cli;
 pub mod clipboard;

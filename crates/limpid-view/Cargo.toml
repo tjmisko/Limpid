@@ -37,6 +37,10 @@ winit = "0.30"
 # own tests turn it on, through the dev-dependency below.
 bundled-fonts = []
 
+# The icon in the Windows programs (build.rs).
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 limpid-testkit = { path = "../limpid-testkit" }
 limpid-view = { path = ".", features = ["bundled-fonts"] }

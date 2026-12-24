@@ -230,7 +230,7 @@ interactive desktop), so nobody has used a window on screen yet.
 | F | Tree-sitter grammars: a Windows compiler and `.dll` | Done: `library::compile` uses the newest Visual Studio's `cl.exe` (found as Cargo's `cc` finds it) or `clang` on `PATH`; grammars are `<name>.dll`. The unit tests build C and C++ libraries with it in CI; `grammars sync` not run end to end on Windows |
 | G | SSH bridge desktop half over loopback TCP | Done in code: hub on `127.0.0.1:47213` (`LIMPID_BRIDGE_PORT`), each connection's owning process checked against this user; the save socket is a named pipe; the remote half stays Unix. Tested over loopback TCP; no live login from Windows yet |
 | H | Fonts | Done |
-| I | Packaging: `install.ps1`, a zip with the binaries side by side | Done; CI also builds the three programs with MSVC in release |
+| I | Packaging: `install.ps1` with a Start menu entry, a zip with the binaries side by side, the icon in `limpid.exe` and `limpid-view.exe` (`build.rs`, `assets/limpid.ico`) | Done; CI also builds the three programs with MSVC in release |
 | J | Porting the Unix-only tests | Done for what `cargo test --workspace` runs on Windows; see [Tests gated on Windows](#tests-gated-on-windows) |
 | K | Lifecycle events over a named pipe instead of Unix datagrams | Done |
 | L | A WebView2 host for HTML pages | Not started (decision 2) |

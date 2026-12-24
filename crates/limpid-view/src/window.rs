@@ -51,6 +51,39 @@ fn with_class(
     attributes
 }
 
+/// The title bar and taskbar icon, from the program's own resources
+/// (build.rs). Elsewhere the icon belongs to the app, not to a window.
+#[cfg(windows)]
+fn with_icon(
+    attributes: winit::window::WindowAttributes,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    use winit::{
+        dpi::PhysicalSize,
+        platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+        window::Icon,
+    };
+    let scale = event_loop
+        .primary_monitor()
+        .map_or(1.0, |monitor| monitor.scale_factor());
+    // A program without the resource, as in tests, has the system's icon.
+    let icon = |points: f64| {
+        let side = (points * scale).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok()
+    };
+    attributes
+        .with_window_icon(icon(16.0))
+        .with_taskbar_icon(icon(32.0))
+}
+
+#[cfg(not(windows))]
+fn with_icon(
+    attributes: winit::window::WindowAttributes,
+    _event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    attributes
+}
+
 /// What a window shows.
 pub trait Page {
     fn title(&self) -> String;
@@ -515,7 +548,7 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title(title.clone())
             .with_inner_size(LogicalSize::new(self.config.width, self.config.height));
-        let attributes = with_class(attributes, &class);
+        let attributes = with_icon(with_class(attributes, &class), event_loop);
         let window = Rc::new(
             event_loop
                 .create_window(attributes)
