@@ -43,11 +43,18 @@ fn run() -> Result<(), String> {
     limpid_core::recent::enable_touch();
     let args =
         cli::parse(std::env::args().skip(1)).map_err(|error| format!("{error}\n{}", cli::USAGE))?;
+    if let Some(dir) = &args.install_app {
+        return install_app(dir);
+    }
     // The Dock, Spotlight, the Start menu and a double click give no
     // arguments; `limpid` always names a scheme.
     let from_menu = std::env::args_os().len() == 1;
     if from_menu && open_in_running_viewer(&args)? {
         return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    if from_menu {
+        adopt_login_path();
     }
     let paths = limpid_view::paths::paths();
     let settings = match paths.config_dir() {
@@ -63,6 +70,20 @@ fn run() -> Result<(), String> {
         return run_picker(args, &settings, fonts);
     }
     run_windows(args, settings, fonts, from_menu)
+}
+
+#[cfg(target_os = "macos")]
+fn install_app(applications: &Path) -> Result<(), String> {
+    let viewer = std::env::current_exe().map_err(|error| error.to_string())?;
+    let app = limpid_view::app_bundle::install(applications, &viewer)?;
+    limpid_view::app_bundle::register(&app);
+    println!("Added Limpid to your applications ({})", app.display());
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_app(_applications: &Path) -> Result<(), String> {
+    Err("--install-app is for macOS".into())
 }
 
 /// What a menu asks for: the recent files. A search of the whole home
@@ -84,6 +105,19 @@ fn open_in_running_viewer(args: &Args) -> Result<bool, String> {
     }
     limpid_core::transport::send_pick(&socket, &menu_pick()).map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+/// Take the `PATH` a terminal would have, for the programs the viewer runs.
+/// Keeps the one it was given when the shell does not answer.
+#[cfg(target_os = "macos")]
+fn adopt_login_path() {
+    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+    let timeout = std::time::Duration::from_secs(3);
+    if let Some(path) = limpid_view::login_path::from_shell(shell, timeout) {
+        // SAFETY: called before this program reads the environment on any
+        // other thread; the thread that read the shell's answer is done.
+        unsafe { std::env::set_var("PATH", path) };
+    }
 }
 
 /// Set to anything to paint the focus band and status bar into snapshots.

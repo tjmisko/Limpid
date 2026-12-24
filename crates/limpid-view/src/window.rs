@@ -84,6 +84,29 @@ fn with_icon(
     attributes
 }
 
+/// Give a viewer started outside `Limpid.app`, such as a development build,
+/// the icon in the Dock and the app switcher. Inside it, macOS has read the
+/// icon from the bundle.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::ClassType;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSBundle, NSData};
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: plain AppKit calls with valid arguments, on the main thread.
+    unsafe {
+        if NSBundle::mainBundle().bundleIdentifier().is_some() {
+            return;
+        }
+        let data = NSData::with_bytes(&crate::app_icon::macos_png(512));
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image));
+        }
+    }
+}
+
 /// What a window shows.
 pub trait Page {
     fn title(&self) -> String;
@@ -727,6 +750,8 @@ fn quit_all(windows: &mut [&mut Buffers], force: bool) -> Option<String> {
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        set_dock_icon();
         if let Some(page) = self.initial_page.take()
             && let Err(error) = self.open_page(event_loop, page, own_working_dir())
         {

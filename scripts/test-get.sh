@@ -118,6 +118,13 @@ case $name in
     exit "\${FAKE_LIMPID_EXIT:-0}"
     ;;
   limpid-core) exit "\${FAKE_CORE_EXIT:-0}" ;;
+  limpid-view)
+    if [ "\${FAKE_VIEW_EXIT:-0}" != 0 ]; then
+      echo "limpid-view: unknown option: --install-app" >&2
+      echo "usage: limpid-view" >&2
+    fi
+    exit "\${FAKE_VIEW_EXIT:-0}"
+    ;;
 esac
 exit 0
 EOF
@@ -455,10 +462,30 @@ test_launcher_odd_prefix() {
   check "warns" contains "$case_err" "a launcher entry cannot hold"
 }
 
-test_launcher_not_on_macos() {
-  run_get LIMPID_TEST_UNAME_S=Darwin LIMPID_TEST_UNAME_M=arm64 PREFIX="$sandbox/prefix" --
+test_app_on_macos() {
+  run_get LIMPID_TEST_UNAME_S=Darwin LIMPID_TEST_UNAME_M=arm64 PREFIX="$sandbox/my prefix" --
   check "exit status 0" status_is 0
-  check "no share folder" absent "$sandbox/prefix/share"
+  check "the viewer writes the app" \
+    contains "$case_log" "limpid-view --install-app $sandbox/my prefix/Applications"
+  check "says so" contains "$case_out" "Added Limpid to your applications"
+  check "no Linux launcher entry" absent "$sandbox/my prefix/share"
+}
+
+test_app_in_home() {
+  run_get LIMPID_TEST_UNAME_S=Darwin LIMPID_TEST_UNAME_M=arm64 --
+  check "exit status 0" status_is 0
+  check "the app goes in ~/Applications" \
+    contains "$case_log" "limpid-view --install-app $case_home/Applications"
+}
+
+test_app_not_written() {
+  run_get LIMPID_TEST_UNAME_S=Darwin LIMPID_TEST_UNAME_M=arm64 FAKE_VIEW_EXIT=1 \
+    PREFIX="$sandbox/prefix" --
+  check "exit status 0" status_is 0
+  check "programs installed" three_installed "$sandbox/prefix/bin"
+  check "warns" contains "$case_err" "Limpid is not in your applications"
+  check "says why" contains "$case_err" "unknown option: --install-app"
+  check "no issue link" lacks "$case_err" "issues/new"
 }
 
 test_rerun() {
@@ -924,7 +951,9 @@ run_all() {
   run_test "should replace the launcher entry when the installer wrote it" test_launcher_updates_its_entry
   run_test "should finish with a warning when the launcher entry cannot be written" test_launcher_cannot_write
   run_test "should skip the launcher entry when PREFIX has a character Exec cannot hold" test_launcher_odd_prefix
-  run_test "should not add a launcher entry when installing on macOS" test_launcher_not_on_macos
+  run_test "should add Limpid.app and no launcher entry when installing on macOS" test_app_on_macos
+  run_test "should put Limpid.app in the home folder when PREFIX is not set" test_app_in_home
+  run_test "should finish with a warning when Limpid.app cannot be written" test_app_not_written
   run_test "should install when tar prints warnings while listing the archive" test_tar_warnings_ignored
   run_test "should fail naming the unpack step when the download is not an archive" test_unreadable_archive
   run_test "should refuse without an issue link when run as root in another user's home" test_root_in_another_home

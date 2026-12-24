@@ -95,6 +95,13 @@ launcher: `applications/limpid.desktop` and
 installer again updates them, but leaves a `limpid.desktop` you wrote yourself
 alone.
 
+On macOS both installers write `Limpid.app` in `~/Applications` (or
+`$PREFIX/Applications`), so Limpid has its name and icon in Spotlight, Finder,
+the Dock and the app switcher. Opened from there it lists your recent files.
+The app holds a link to the installed viewer, so run an installer again after
+replacing the programs by hand. `limpid-view --install-app DIR` writes it
+somewhere else.
+
 ### Runtime requirements
 
 | | macOS | Linux |

@@ -30,6 +30,11 @@ unicode-segmentation = "1"
 usvg = { version = "0.45", default-features = false, features = ["text"] }
 winit = "0.30"
 
+# The Dock icon of a viewer started outside Limpid.app; winit's own versions.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.2", default-features = false, features = ["std", "NSBundle", "NSData", "NSString", "NSThread"] }
 
 [features]
 # Lay text out with the DejaVu subsets in test-fonts/ instead of the system's

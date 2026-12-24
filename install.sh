@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install Limpid into $PREFIX/bin (default ~/.local/bin).
 #
-#   ./install.sh                  native viewer, command and helpers; on
-#                                 Linux, also the launcher entry and icon
+#   ./install.sh                  native viewer, command and helpers, and the
+#                                 launcher entry (Linux) or Limpid.app (macOS)
 #   ./install.sh --dry-run        print what would run, change nothing
 set -euo pipefail
 
@@ -10,8 +10,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 prefix="${PREFIX:-$HOME/.local}"
 if [ -n "${PREFIX:-}" ]; then
   data_dir="$prefix/share"
+  applications_dir="$prefix/Applications"
 else
   data_dir="${XDG_DATA_HOME:-$prefix/share}"
+  applications_dir="$HOME/Applications"
 fi
 dry_run=0
 
@@ -79,9 +81,16 @@ install_launcher() {
   run write_launcher_entry "$entry"
 }
 
-if [ "$(uname -s)" = Linux ]; then
-  install_launcher
-fi
+# Limpid works from a terminal without its app, so this is not a failure.
+install_app() {
+  run "$prefix/bin/limpid-view" --install-app "$applications_dir" ||
+    echo "install: Limpid is not in your applications; see the message above" >&2
+}
+
+case "$(uname -s)" in
+  Linux) install_launcher ;;
+  Darwin) install_app ;;
+esac
 
 run "$prefix/bin/limpid-core" grammars sync
 if [ "$dry_run" = 1 ]; then
