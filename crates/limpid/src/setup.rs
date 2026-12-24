@@ -16,7 +16,6 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Write as _},
-    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -29,9 +28,9 @@ mod pi;
 const PLUGIN_DIRS: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 
 /// What separates the directories in it. Claude Code splits the value on
-/// Node's `path.delimiter`, which is `:` on macOS and Linux, trims each
-/// entry and drops the empty ones.
-const SEPARATOR: char = ':';
+/// Node's `path.delimiter`, which is `:` on macOS and Linux and `;` on
+/// Windows, trims each entry and drops the empty ones.
+const SEPARATOR: char = limpid_platform::files::PATH_LIST_SEPARATOR;
 
 /// The last sentence of every message that leaves limpid connected.
 const NEXT_STEP: &str = "Restart Claude Code, then type /read.";
@@ -339,16 +338,16 @@ fn write_settings(
         written.map_err(|error| format!("could not be created ({error})"))?;
         return Ok(None);
     };
-    let real = fs::canonicalize(path).map_err(|error| format!("could not be found ({error})"))?;
-    let permissions = fs::metadata(&real)
-        .map_err(|error| format!("could not be inspected ({error})"))?
-        .permissions();
+    let real = limpid_platform::files::canonical(path)
+        .map_err(|error| format!("could not be found ({error})"))?;
+    let metadata =
+        fs::metadata(&real).map_err(|error| format!("could not be inspected ({error})"))?;
     // A rename would replace a read-only file without complaint. Whoever
     // made it read-only did not ask for that.
-    if permissions.readonly() {
+    if metadata.permissions().readonly() {
         return Err("is read-only".to_owned());
     }
-    let mode = permissions.mode() & 0o7777;
+    let mode = limpid_platform::files::mode(&metadata);
     let backup = backup_path(path);
     let made_backup = fs::symlink_metadata(&backup).is_err();
     if made_backup {
@@ -404,14 +403,8 @@ fn write_atomically_if(
     let temporary = path.with_file_name(name);
     let _ = fs::remove_file(&temporary);
     let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&temporary)?;
+        let mut file = limpid_platform::files::create_new_with_mode(&temporary, mode)?;
         file.write_all(bytes)?;
-        // `mode` above is cut down by the umask; this is not.
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
         if !still_wanted() {
             return Err(io::Error::other("the file changed"));
@@ -846,22 +839,23 @@ mod tests {
         let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin\"}}}}");
         assert_eq!(
             written(&text),
-            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/elsewhere/plugin{SEPARATOR}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_not_double_the_colon_when_the_value_ends_with_one() {
-        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" /a:/b: \"}}}}");
+        let s = SEPARATOR;
+        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" /a{s}/b{s} \"}}}}");
         assert_eq!(
             written(&text),
-            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/a:/b:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"/a{s}/b{s}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_replace_the_value_when_it_names_no_directory() {
-        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" : \"}}}}");
+        let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \" {SEPARATOR} \"}}}}");
         assert_eq!(
             written(&text),
             format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"{DIR}\"}}}}")
@@ -873,13 +867,17 @@ mod tests {
         let text = "{\"env\": {\"claude_code_plugin_dirs\": \"/a\"}}";
         assert_eq!(
             written(text),
-            format!("{{\"env\": {{\"claude_code_plugin_dirs\": \"/a:{DIR}\"}}}}")
+            format!("{{\"env\": {{\"claude_code_plugin_dirs\": \"/a{SEPARATOR}{DIR}\"}}}}")
         );
     }
 
     #[test]
     fn should_count_as_registered_when_the_path_is_one_of_several_or_has_a_trailing_slash() {
-        for value in [DIR.to_owned(), format!("{DIR}/"), format!("/a: {DIR} :/b")] {
+        for value in [
+            DIR.to_owned(),
+            format!("{DIR}/"),
+            format!("/a{SEPARATOR} {DIR} {SEPARATOR}/b"),
+        ] {
             let text = format!("{{\"env\": {{\"{PLUGIN_DIRS}\": \"{value}\"}}}}");
             assert_eq!(plan(&text, DIR, None), Ok(Plan::Registered), "{value}");
         }

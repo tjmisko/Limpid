@@ -255,7 +255,7 @@ pub fn serve(listener: ipc::Listener, sender: mpsc::Sender<Handoff>) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -285,8 +285,7 @@ mod tests {
     }
     #[test]
     fn should_receive_the_handoff_when_the_sender_closed_before_it_was_read() {
-        let dir = Path::new("/tmp")
-            .canonicalize()
+        let dir = limpid_platform::files::canonical(std::env::temp_dir())
             .unwrap()
             .join(format!("limpid-closed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -474,7 +473,8 @@ mod tests {
         assert!(send_feedback(&socket, &signal).unwrap());
         assert!(!send_feedback(&socket, &signal).unwrap());
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 
@@ -501,7 +501,8 @@ mod tests {
         });
         assert!(send_feedback(&socket, &signal).is_err());
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 
@@ -541,7 +542,8 @@ mod tests {
         drop(receiver);
         send(&socket, &request).unwrap();
         server.join().unwrap();
-        std::fs::remove_file(socket).unwrap();
+        // A Unix socket is a file; a Windows pipe leaves nothing behind.
+        let _ = std::fs::remove_file(socket);
         std::fs::remove_dir(directory).unwrap();
     }
 }

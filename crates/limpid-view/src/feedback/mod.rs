@@ -1688,7 +1688,7 @@ impl Feedback {
     }
 
     /// Where question `id` sits in the source, for tests outside this module.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn field_src(&self, id: &str) -> Option<Range<usize>> {
         self.index.field(id).map(|field| field.src.clone())
     }

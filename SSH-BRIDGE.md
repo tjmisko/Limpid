@@ -48,6 +48,23 @@ Local machine (where the windows appear):
   ssh expands `%r` to the remote user and `${XDG_RUNTIME_DIR}` locally
   (OpenSSH 8.4 or later); check with `ssh -G HOST | grep -i remoteforward`.
 
+A Windows desktop (the remote stays Linux or macOS): Windows' OpenSSH cannot
+forward to a Unix socket here, so the hub listens on loopback TCP instead and
+serves only connections from processes of your own user (it asks Windows who
+owns each connection).
+
+- `install.ps1`, then run `limpid bridge serve [--dark|--light]` and leave it
+  running (there is no socket activation). It listens on `127.0.0.1:47213`;
+  set `LIMPID_BRIDGE_PORT` to use another port.
+- In `%USERPROFILE%\.ssh\config`, for each remote host:
+
+      Host nlessfun
+        RemoteForward /tmp/limpid-%r.sock 127.0.0.1:47213
+
+  Everything on the remote side is as below. Not yet tried by hand on a
+  Windows desktop: the hub, import, save and submit paths are covered by tests
+  over loopback TCP, not by a live login.
+
 Remote machine (headless; no viewer, no display):
 
 - Only `limpid` and `limpid-core` are needed, on the `PATH` of the login

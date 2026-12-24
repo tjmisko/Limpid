@@ -2,12 +2,13 @@
 //! test runs a copy of `limpid` with a stand-in `limpid-core` beside it, with
 //! its own HOME, CODEX_HOME and PI_CODING_AGENT_DIR, so the files of whoever
 //! runs the tests are never read or written.
-#![cfg(unix)]
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
+    env::consts::EXE_SUFFIX,
     fs,
     io::ErrorKind,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU32, Ordering},
@@ -44,7 +45,7 @@ impl Home {
         let _ = fs::remove_dir_all(&root);
         let bin = root.join("an install/bin");
         fs::create_dir_all(&bin).unwrap();
-        let limpid = bin.join("limpid");
+        let limpid = bin.join(format!("limpid{EXE_SUFFIX}"));
         fs::copy(env!("CARGO_BIN_EXE_limpid"), &limpid).unwrap();
         let home = Self { root, limpid };
         home.install_core();
@@ -52,18 +53,26 @@ impl Home {
     }
 
     fn core(&self) -> PathBuf {
-        self.limpid.with_file_name("limpid-core")
+        self.limpid
+            .with_file_name(format!("limpid-core{EXE_SUFFIX}"))
     }
 
+    /// A stand-in: setup only checks that it is there and executable (on
+    /// Windows, by its `.exe`).
     fn install_core(&self) {
         fs::write(self.core(), "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
         fs::set_permissions(self.core(), fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// The handler command setup writes: the stand-in's path has a space.
+    /// The handler command setup writes: the stand-in's path has a space, so
+    /// it is quoted for `sh` (`'...'`) or `cmd` (`"..."`).
     fn hook_command(&self) -> String {
-        let core = fs::canonicalize(self.core()).unwrap();
-        format!("'{}' codex-hook", core.display())
+        let core = limpid_platform::files::canonical(self.core()).unwrap();
+        format!(
+            "{} codex-hook",
+            limpid_platform::launch::shell_word(core.to_str().unwrap())
+        )
     }
 
     fn codex(&self) -> PathBuf {
@@ -87,7 +96,7 @@ impl Home {
         command
             .arg("setup")
             .args(args)
-            .env("HOME", &self.root)
+            .env(limpid_platform::dirs::HOME, &self.root)
             .env_remove("CODEX_HOME")
             .env_remove("PI_CODING_AGENT_DIR");
         command
@@ -153,6 +162,7 @@ fn repository_file(name: &str) -> String {
     fs::read_to_string(path).unwrap()
 }
 
+#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
@@ -175,6 +185,7 @@ fn should_write_the_handler_and_the_skill_when_codex_has_no_files() {
             {"type": "command", "command": home.hook_command(), "timeout": 30}
         ]}]}})
     );
+    #[cfg(unix)]
     assert_eq!(mode(&home.hooks()), 0o600);
     assert_eq!(
         fs::read_to_string(home.skill()).unwrap(),
@@ -203,6 +214,7 @@ fn should_keep_other_handlers_and_a_backup_when_codex_already_has_hooks() {
     .unwrap();
     fs::create_dir_all(home.codex()).unwrap();
     fs::write(home.hooks(), &before).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(home.hooks(), fs::Permissions::from_mode(0o640)).unwrap();
 
     let run = home.run(&["codex"]).succeeded(CODEX_NEXT_STEP);
@@ -222,6 +234,7 @@ fn should_keep_other_handlers_and_a_backup_when_codex_already_has_hooks() {
         after["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),
         2
     );
+    #[cfg(unix)]
     assert_eq!(mode(&home.hooks()), 0o640);
     assert_eq!(
         fs::read_to_string(home.codex().join("hooks.json.limpid-backup")).unwrap(),
@@ -325,10 +338,14 @@ fn should_fail_and_write_nothing_when_limpid_core_is_not_beside_limpid() {
     );
     assert!(!home.codex().exists());
 
-    // Present but not executable is no better.
-    fs::write(home.core(), "").unwrap();
-    home.run(&["codex"]).failed();
-    assert!(!home.codex().exists());
+    // Present but not executable is no better. Windows has no execute bit:
+    // a file named .exe counts.
+    #[cfg(unix)]
+    {
+        fs::write(home.core(), "").unwrap();
+        home.run(&["codex"]).failed();
+        assert!(!home.codex().exists());
+    }
 }
 
 #[test]
@@ -402,6 +419,7 @@ fn should_write_the_extension_when_pi_has_no_files() {
         fs::read_to_string(home.pi_extension()).unwrap(),
         repository_file("pi/read.ts")
     );
+    #[cfg(unix)]
     assert_eq!(mode(&home.pi_extension()), 0o644);
 }
 

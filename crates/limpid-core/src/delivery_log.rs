@@ -460,9 +460,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replies::AgentReplies;
-    #[cfg(unix)]
-    use crate::replies::CheckedDelivery;
+
+    use crate::replies::{AgentReplies, CheckedDelivery};
+
+    limpid_testkit::stub!();
 
     struct TestDir(PathBuf);
 
@@ -523,7 +524,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn send(request: &FeedbackPage, command: &str) -> CheckedDelivery {
         replies::deliver_changed_checked(
             request,
@@ -851,24 +851,22 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_not_list_a_page_in_unsent_after_a_successful_delivery() {
         let directory = TestDir::new("delivered");
         let request = agent_page(&directory.0, "claude-a", Some("yes"));
 
-        let sent = send(&request, "cat > /dev/null");
+        let sent = send(&request, &stub("drain").shell_line());
 
         assert!(matches!(sent, CheckedDelivery::Attempted(report) if report.delivered()));
         assert!(unsent_pages(&directory.0, None).unwrap().is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn should_list_a_page_in_unsent_when_feedback_changed_after_it_was_delivered() {
         let directory = TestDir::new("changed");
         let request = agent_page(&directory.0, "claude-a", Some("yes"));
-        send(&request, "cat > /dev/null");
+        send(&request, &stub("drain").shell_line());
         let mut saved = AgentReplies::default();
         saved.replies.insert("q1".into(), "no, actually".into());
         saved.save(&replies::sidecar_path(&request.path)).unwrap();

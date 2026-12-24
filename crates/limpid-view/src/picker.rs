@@ -22,7 +22,6 @@ use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    process::Command,
     rc::Rc,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::Duration,
@@ -632,7 +631,7 @@ fn capture_files(root: PathBuf) -> Vec<PathBuf> {
 }
 
 fn capture_with_rg(root: &Path) -> Option<Vec<PathBuf>> {
-    let mut command = Command::new("rg");
+    let mut command = limpid_platform::process::command("rg");
     command
         .arg("--files")
         .arg("--null")
@@ -811,8 +810,7 @@ pub fn handoff_for(path: &Path, scheme: Scheme) -> Result<Handoff, String> {
     }
     if page_meta::is_agent_page(path) {
         // Replies and comments are kept beside it.
-        return path
-            .canonicalize()
+        return limpid_platform::files::canonical(path)
             .map(|markdown| Handoff {
                 path: markdown,
                 theme: scheme,
@@ -826,7 +824,7 @@ pub fn handoff_for(path: &Path, scheme: Scheme) -> Result<Handoff, String> {
     }
     // A file is its own source: replies and comments are written into it.
     let opened = std::fs::read(path)
-        .and_then(|bytes| Ok((bytes, path.canonicalize()?)))
+        .and_then(|bytes| Ok((bytes, limpid_platform::files::canonical(path)?)))
         .map(|(bytes, canonical)| Handoff {
             path: canonical.clone(),
             theme: scheme,
@@ -3293,7 +3291,7 @@ mod tests {
         let file = dir.join("notes.md");
         std::fs::write(&file, "# Notes\n").unwrap();
         let handoff = handoff_for(&file, Scheme::Light).unwrap();
-        let canonical = file.canonicalize().unwrap();
+        let canonical = limpid_platform::files::canonical(file).unwrap();
         assert_eq!(handoff.path, canonical);
         assert_eq!(handoff.source, Some(canonical));
         assert!(handoff.source_hash.is_some());
@@ -3309,7 +3307,7 @@ mod tests {
         std::fs::write(&page, "x\n").unwrap();
         std::fs::write(dir.join("claude-1.meta.json"), r#"{"agent":"claude"}"#).unwrap();
         let handoff = handoff_for(&page, Scheme::Dark).unwrap();
-        assert_eq!(handoff.path, page.canonicalize().unwrap());
+        assert_eq!(handoff.path, limpid_platform::files::canonical(page).unwrap());
         assert_eq!(handoff.source, None);
         assert!(!handoff.source_backed);
         let _ = std::fs::remove_dir_all(dir);

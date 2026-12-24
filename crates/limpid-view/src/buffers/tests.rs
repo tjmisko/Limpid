@@ -777,6 +777,8 @@ fn should_only_repaint_for_the_current_page_when_a_hidden_one_changes() {
 #[cfg(unix)]
 mod sending {
     use super::*;
+
+    limpid_testkit::stub!();
     use crate::{
         feedback::Feedback,
         nav::{CloseKind, FeedbackAction},
@@ -887,10 +889,7 @@ mod sending {
 
     impl Agent {
         fn settings(&self) -> Settings {
-            Settings::parse(&format!(
-                "[reply]\ncommand = \"cat >> '{}'\"\n",
-                self.fallback.display()
-            ))
+            Settings::parse(&stub_reply_settings(&format!("append={}", self.fallback.display())))
             .unwrap()
         }
 
@@ -1427,7 +1426,7 @@ fn cd_scratch(name: &str, subdirs: &[&str]) -> PathBuf {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    limpid_platform::files::canonical(&dir).unwrap()
 }
 
 #[test]

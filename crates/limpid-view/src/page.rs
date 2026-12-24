@@ -1275,7 +1275,7 @@ impl DocPage {
                 let path = expand_path(&path, &self.working_dir, self.path.as_deref());
                 // `:e .`, `:e ~/Projects`: pick a file under the directory.
                 if path.is_dir() {
-                    let root = path.canonicalize().unwrap_or(path);
+                    let root = limpid_platform::files::canonical(&path).unwrap_or(path);
                     return self.start_picker_in(PickScope::All, root);
                 }
                 return self.open_here(&path);
@@ -2387,6 +2387,8 @@ pub mod load {
 mod tests {
     use super::load::Loader;
     use super::*;
+
+    limpid_testkit::stub!();
     use crate::nav::{ActionResult, FeedbackAction, keymap::Chord};
     use crate::picker::Picked;
     use std::{cell::Cell, ops::Range};
@@ -4163,7 +4165,10 @@ mod tests {
         assert!(page.poll_overlay());
         assert!(!page.overlay.is_open());
         let handoff = take_open(&mut page).expect("a page to show");
-        assert_eq!(handoff.path, chosen.canonicalize().unwrap());
+        assert_eq!(
+            handoff.path,
+            limpid_platform::files::canonical(&chosen).unwrap()
+        );
         assert_eq!(handoff.source.as_deref(), Some(handoff.path.as_path()));
         assert!(handoff.source_backed);
         assert!(page.take_requests().is_empty(), "asked for only once");
@@ -4204,10 +4209,10 @@ mod tests {
         saved
             .save(&limpid_core::replies::sidecar_path(&current))
             .unwrap();
-        let settings = Settings::parse(&format!(
-            "[reply]\ncommand = \"cat >> '{}'\"\n",
+        let settings = Settings::parse(&stub_reply_settings(&format!(
+            "append={}",
             delivered.display()
-        ))
+        )))
         .unwrap();
         let next = scratch_file("leave-next", "# Next\n");
         let page =
@@ -4321,7 +4326,10 @@ mod tests {
         });
         type_line(&mut page, "gf");
         let handoff = take_open(&mut page).expect("gf asks the window for the page");
-        assert_eq!(handoff.path, note.canonicalize().unwrap());
+        assert_eq!(
+            handoff.path,
+            limpid_platform::files::canonical(&note).unwrap()
+        );
         assert!(opener.0.borrow().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -4357,10 +4365,7 @@ mod tests {
         );
         page.overlay.finish_with(Picked::Row(1));
         page.poll_overlay();
-        let system_opener = match goto_file::current_os() {
-            "macos" => "open",
-            _ => "xdg-open",
-        };
+        let system_opener = limpid_platform::launch::opener(goto_file::current_os());
         assert_eq!(*opener.0.borrow(), vec![vec![system_opener, "/x/b.rs"]]);
         assert!(page.take_requests().is_empty(), "the window is not asked");
     }
@@ -4425,7 +4430,10 @@ mod tests {
         type_line(&mut page, "e sibling-only-here.md");
         press(&mut page, "enter");
         let handoff = take_open(&mut page).expect(":e asks for the page");
-        assert_eq!(handoff.path, sibling.canonicalize().unwrap());
+        assert_eq!(
+            handoff.path,
+            limpid_platform::files::canonical(&sibling).unwrap()
+        );
         std::fs::remove_dir_all(current.parent().unwrap()).unwrap();
     }
 
@@ -4433,7 +4441,7 @@ mod tests {
     fn should_open_an_edit_path_relative_to_the_working_directory_the_window_set() {
         let current = scratch_file("edit-cwd-page", "# Page\n");
         let elsewhere = scratch_file("edit-cwd-target", "# Target\n");
-        let dir = elsewhere.parent().unwrap().canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(elsewhere.parent().unwrap()).unwrap();
         let name = elsewhere.file_name().unwrap().to_str().unwrap().to_owned();
         let mut page =
             DocPage::open(&current, &Settings::default(), Scheme::Dark, fonts()).unwrap();
@@ -4443,7 +4451,10 @@ mod tests {
         type_line(&mut page, &format!("e {name}"));
         press(&mut page, "enter");
         let handoff = take_open(&mut page).expect(":e asks for the page");
-        assert_eq!(handoff.path, elsewhere.canonicalize().unwrap());
+        assert_eq!(
+            handoff.path,
+            limpid_platform::files::canonical(&elsewhere).unwrap()
+        );
         std::fs::remove_dir_all(current.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -4451,7 +4462,7 @@ mod tests {
     #[test]
     fn should_pick_under_a_directory_when_edit_names_one() {
         let mut page = page("# Hello\n");
-        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(std::env::temp_dir()).unwrap();
         let inner = dir.join(format!("limpid-edit-dir-{}", std::process::id()));
         std::fs::create_dir_all(&inner).unwrap();
         page.set_working_dir(&inner);
@@ -4471,7 +4482,7 @@ mod tests {
     #[test]
     fn should_pick_under_the_working_directory_when_edit_names_a_dot() {
         let mut page = page("# Hello\n");
-        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(std::env::temp_dir()).unwrap();
         page.set_working_dir(&dir);
         paint(&mut page, 600, 400, 1.0);
         press(&mut page, ":");
@@ -4515,7 +4526,10 @@ mod tests {
                 paint(&mut page, 600, 400, 1.0);
                 press(&mut page, "enter");
                 let handoff = take_open(&mut page).expect(":e asks for the page");
-                assert_eq!(handoff.path, opened.canonicalize().unwrap());
+                assert_eq!(
+                    handoff.path,
+                    limpid_platform::files::canonical(opened).unwrap()
+                );
             }
         }
         std::fs::remove_dir_all(current.parent().unwrap()).unwrap();
@@ -4590,7 +4604,7 @@ mod tests {
     #[test]
     fn should_search_the_working_directory_when_open_is_run() {
         let mut page = page("# Hello\n");
-        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let dir = limpid_platform::files::canonical(std::env::temp_dir()).unwrap();
         page.set_working_dir(&dir);
         paint(&mut page, 600, 400, 1.0);
         press(&mut page, ":");

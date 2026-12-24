@@ -402,7 +402,6 @@ pub struct App {
     initial_page: Option<Box<dyn Page>>,
     empty: Option<EmptyFactory>,
     turn_picker: Option<TurnPickerFactory>,
-    #[cfg(unix)]
     events: Option<crate::events::Lifecycle<WindowId>>,
 }
 
@@ -420,19 +419,15 @@ impl App {
             initial_page: None,
             empty: None,
             turn_picker: None,
-            #[cfg(unix)]
             events: None,
         }
     }
-
-    #[cfg(unix)]
     pub fn with_events(mut self, emitter: Option<crate::events::Emitter>) -> Self {
         self.events = emitter.map(crate::events::Lifecycle::new);
         self
     }
 
     // Send close for windows that are gone and show for windows whose buffer changed.
-    #[cfg(unix)]
     fn sync_events(&mut self) {
         let Some(events) = &mut self.events else {
             return;
@@ -549,7 +544,6 @@ impl App {
         open.request_redraw();
         self.windows.insert(window.id(), open);
         self.ever_opened = true;
-        #[cfg(unix)]
         self.sync_events();
         Ok(window.id())
     }
@@ -619,7 +613,7 @@ impl App {
 /// the file the window watches, the buffer's name, and what the replies
 /// sidecar is keyed by, so two windows on one `path` write one sidecar.
 pub fn page_key(paths: &Paths, path: &Path) -> PathBuf {
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = limpid_platform::files::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     limpid_core::recent::key(paths, &canonical)
 }
 
@@ -766,7 +760,6 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Wake => {}
         }
         self.reap_closing(event_loop);
-        #[cfg(unix)]
         self.sync_events();
     }
 
@@ -784,7 +777,6 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.reap_closing(event_loop);
-        #[cfg(unix)]
         self.sync_events();
         let flow = match next_wake {
             Some(period) => ControlFlow::WaitUntil(std::time::Instant::now() + period),
@@ -797,7 +789,6 @@ impl ApplicationHandler<UserEvent> for App {
         if !self.windows.contains_key(&id) {
             return;
         }
-        #[cfg(unix)]
         if let WindowEvent::Focused(focused) = event {
             self.sync_events();
             if let Some(events) = &mut self.events {
@@ -805,7 +796,6 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         self.dispatch_window_event(event_loop, id, event);
-        #[cfg(unix)]
         self.sync_events();
     }
 }
@@ -1064,10 +1054,10 @@ mod tests {
         }
         std::fs::write(cache.join("notes.md"), "notes").unwrap();
         let paths = Paths {
-            cache: Some(base.canonicalize().unwrap()),
+            cache: Some(limpid_platform::files::canonical(&base).unwrap()),
             ..Paths::default()
         };
-        (paths, cache.canonicalize().unwrap())
+        (paths, limpid_platform::files::canonical(&cache).unwrap())
     }
 
     fn window_of(paths: &[PathBuf]) -> Buffers {

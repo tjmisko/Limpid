@@ -13,7 +13,7 @@
 use crate::doc::{Block, BlockKind, Doc, Inline, Mode};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// How sure extraction is that a candidate is meant as a path. Lower is
 /// surer; results sort by it.
@@ -94,7 +94,7 @@ impl Fs for RealFs {
         path.is_dir()
     }
     fn git_root(&self, dir: &Path) -> Option<PathBuf> {
-        let output = Command::new("git")
+        let output = limpid_platform::process::command("git")
             .arg("-C")
             .arg(dir)
             .args(["rev-parse", "--show-toplevel"])
@@ -116,7 +116,7 @@ impl Fs for RealFs {
         if let Some(cached) = self.cache.borrow().get(root) {
             return cached.clone();
         }
-        let files = Command::new("git")
+        let files = limpid_platform::process::command("git")
             .arg("-C")
             .arg(root)
             .args([
@@ -346,14 +346,35 @@ fn split_colon_location(text: &str) -> Option<(&str, u32, Option<u32>)> {
     Some((head, last, None))
 }
 
-fn is_windows_path(path: &str) -> bool {
+/// Whether mentions are read as Windows paths: `\` separates as `/` does,
+/// and `C:\x`, `\\server\share\x` and `~\x` are paths. Elsewhere a
+/// mention shaped like that names no file and is dropped.
+const WINDOWS: bool = cfg!(windows);
+
+fn is_separator(c: char, windows: bool) -> bool {
+    c == '/' || (windows && c == '\\')
+}
+
+/// A drive letter and a colon: `C:`.
+fn has_drive(path: &str) -> bool {
     let bytes = path.as_bytes();
-    path.contains('\\') || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// A drive, then a separator: `C:\x` or `C:/x`.
+fn is_drive_absolute(path: &str) -> bool {
+    has_drive(path) && matches!(path.as_bytes().get(2), Some(b'\\' | b'/'))
+}
+
+fn is_windows_path(path: &str) -> bool {
+    path.contains('\\') || has_drive(path)
 }
 
 /// Strip wrapping and trailing punctuation from a mention and split off its
-/// location. `None` when nothing path-like is left.
-fn clean(raw: &str) -> Option<Cleaned> {
+/// location. `None` when nothing path-like is left. With `windows`, Windows
+/// paths are kept, except a drive with no separator after it (`C:x`), which
+/// depends on that drive's current directory.
+fn clean(raw: &str, windows: bool) -> Option<Cleaned> {
     let raw = raw.trim();
     let start = raw.trim_start_matches(LEADING_WRAP);
     let mut text = start.trim_end_matches(TRAILING_WRAP);
@@ -373,7 +394,13 @@ fn clean(raw: &str) -> Option<Cleaned> {
         col = second;
     }
     let path = path.trim_end_matches(TRAILING_WRAP);
-    if path.is_empty() || is_windows_path(path) {
+    if path.is_empty() {
+        return None;
+    }
+    if !windows && is_windows_path(path) {
+        return None;
+    }
+    if has_drive(path) && !is_drive_absolute(path) {
         return None;
     }
     Some(Cleaned {
@@ -386,8 +413,11 @@ fn clean(raw: &str) -> Option<Cleaned> {
 
 /// 1 to 10 alphanumerics after the last dot of the last component, with a
 /// non-empty stem.
-fn has_extension(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
+fn has_extension(path: &str, windows: bool) -> bool {
+    let name = path
+        .rsplit(|c| is_separator(c, windows))
+        .next()
+        .unwrap_or(path);
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -402,23 +432,37 @@ fn looks_like_code(path: &str) -> bool {
         || path.contains(['(', ')', '=', ';', '{', '<', '>', '|', '*'])
 }
 
-fn prose_shaped(path: &str) -> bool {
+fn prose_shaped(path: &str, windows: bool) -> bool {
     let anchored = path.len() > 1
         && ["/", "~/", "./", "../"]
             .iter()
             .any(|prefix| path.starts_with(prefix));
-    anchored || (path.contains('/') && has_extension(path))
+    let anchored_windows = windows
+        && (is_drive_absolute(path)
+            || ["~\\", ".\\", "..\\", "\\\\"]
+                .iter()
+                .any(|prefix| path.len() > prefix.len() && path.starts_with(prefix)));
+    anchored
+        || anchored_windows
+        || (path.contains(|c| is_separator(c, windows)) && has_extension(path, windows))
 }
 
 fn candidate(raw: &str, tier: Tier, at: usize) -> Option<FileRef> {
-    let cleaned = clean(raw)?;
+    candidate_in(raw, tier, at, WINDOWS)
+}
+
+fn candidate_in(raw: &str, tier: Tier, at: usize, windows: bool) -> Option<FileRef> {
+    let cleaned = clean(raw, windows)?;
     if looks_like_code(&cleaned.path) {
         return None;
     }
     let shaped = match tier {
         Tier::Link => true,
-        Tier::InlineCode => cleaned.path.contains('/') || has_extension(&cleaned.path),
-        Tier::Prose | Tier::CodeBlock => prose_shaped(&cleaned.path),
+        Tier::InlineCode => {
+            cleaned.path.contains(|c| is_separator(c, windows))
+                || has_extension(&cleaned.path, windows)
+        }
+        Tier::Prose | Tier::CodeBlock => prose_shaped(&cleaned.path, windows),
     };
     shaped.then_some(FileRef {
         text: cleaned.text,
@@ -465,6 +509,12 @@ fn percent_decode(text: &str) -> String {
 /// A Markdown link whose `href` names a file: relative, absolute, `~/` or
 /// `file://`. Other schemes and pure fragments are not files.
 fn link_candidate(href: &str, at: usize) -> Option<FileRef> {
+    link_candidate_in(href, at, WINDOWS)
+}
+
+/// With `windows`, a drive is not a URL scheme (`C:/x.md`), `file:///C:/x.md`
+/// is `C:/x.md`, and `file://server/share/x.md` is `\\server\share\x.md`.
+fn link_candidate_in(href: &str, at: usize, windows: bool) -> Option<FileRef> {
     let href = href.trim();
     if href.is_empty() || href.starts_with('#') {
         return None;
@@ -472,11 +522,14 @@ fn link_candidate(href: &str, at: usize) -> Option<FileRef> {
     let local = match href.get(..7) {
         Some(prefix) if prefix.eq_ignore_ascii_case("file://") => {
             let rest = &href[7..];
-            rest.strip_prefix("localhost").unwrap_or(rest)
+            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+            limpid_platform::file_url::to_path_text_as(rest, windows)
         }
+        _ if windows && is_drive_absolute(href) => href.into(),
         _ if has_scheme(href) => return None,
-        _ => href,
+        _ => href.into(),
     };
+    let local: &str = &local;
     let (path, fragment) = match local.split_once('#') {
         Some((path, fragment)) => (path, Some(fragment)),
         None => (local, None),
@@ -487,7 +540,7 @@ fn link_candidate(href: &str, at: usize) -> Option<FileRef> {
         decoded.push('#');
         decoded.push_str(fragment);
     }
-    let cleaned = clean(&decoded)?;
+    let cleaned = clean(&decoded, windows)?;
     Some(FileRef {
         text: href.to_owned(),
         path: cleaned.path,
@@ -561,13 +614,13 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// `~/rest` for a path under home, else the path itself.
+/// `~/rest` for a path under home (`~\rest` on Windows), else the path itself.
 pub fn absolute_label(path: &Path, home: Option<&Path>) -> String {
     if let Some(home) = home
         && let Ok(rest) = path.strip_prefix(home)
         && !rest.as_os_str().is_empty()
     {
-        return format!("~/{}", rest.display());
+        return format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display());
     }
     path.display().to_string()
 }
@@ -585,7 +638,10 @@ fn hits(reference: &FileRef, bases: &Bases, fs: &dyn Fs) -> Vec<(PathBuf, String
     let written = reference.path.as_str();
     let expanded = if written == "~" {
         return Vec::new();
-    } else if let Some(rest) = written.strip_prefix("~/") {
+    } else if let Some(rest) = written
+        .strip_prefix("~/")
+        .or_else(|| written.strip_prefix("~\\").filter(|_| WINDOWS))
+    {
         let Some(home) = home else {
             return Vec::new();
         };
@@ -593,6 +649,9 @@ fn hits(reference: &FileRef, bases: &Bases, fs: &dyn Fs) -> Vec<(PathBuf, String
     } else {
         PathBuf::from(written)
     };
+    // Rebuilt from its components, so every separator is the platform's own:
+    // under a `\\?\` base Windows reads a `/` as part of a name.
+    let expanded: PathBuf = expanded.components().collect();
     if expanded.is_absolute() {
         let path = normalize(&expanded);
         if fs.is_file(&path) {
@@ -753,6 +812,11 @@ mod tests {
         }
     }
 
+    /// A label written with `/`, with this platform's separator.
+    fn native(label: &str) -> String {
+        label.replace('/', std::path::MAIN_SEPARATOR_STR)
+    }
+
     fn resolve(markdown: &str, bases: &Bases, fs: &FakeFs) -> Vec<Target> {
         resolve_all(&refs_in(markdown, Mode::File), bases, fs)
     }
@@ -892,8 +956,153 @@ mod tests {
     }
 
     #[test]
-    fn should_ignore_a_windows_path_when_it_is_in_code() {
-        assert!(paths("`C:\\x\\y.rs` and `C:/x/y.rs`").is_empty());
+    fn should_ignore_a_windows_path_when_windows_paths_are_not_read() {
+        for mention in [
+            r"C:\x\y.rs",
+            "C:/x/y.rs",
+            r"src\main.rs",
+            r"\\server\share\notes.md",
+        ] {
+            assert_eq!(candidate_in(mention, Tier::InlineCode, 0, false), None);
+            assert_eq!(link_candidate_in(mention, 0, false), None);
+        }
+    }
+
+    fn windows_ref(mention: &str, tier: Tier) -> Option<(String, Option<u32>, Option<u32>)> {
+        candidate_in(mention, tier, 0, true).map(|found| (found.path, found.line, found.col))
+    }
+
+    #[test]
+    fn should_read_a_drive_path_when_windows_paths_are_read() {
+        for tier in [Tier::InlineCode, Tier::Prose, Tier::CodeBlock] {
+            assert_eq!(
+                windows_ref(r"C:\x\y.rs", tier),
+                Some((r"C:\x\y.rs".into(), None, None))
+            );
+            assert_eq!(
+                windows_ref("C:/x/y.rs:12", tier),
+                Some(("C:/x/y.rs".into(), Some(12), None))
+            );
+            assert_eq!(
+                windows_ref(r"d:\Users\Zoë\notes.md:3:7.", tier),
+                Some((r"d:\Users\Zoë\notes.md".into(), Some(3), Some(7)))
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_backslash_relative_paths_when_windows_paths_are_read() {
+        assert_eq!(
+            windows_ref(r"src\main.rs:42", Tier::Prose),
+            Some((r"src\main.rs".into(), Some(42), None))
+        );
+        assert_eq!(
+            windows_ref(r"..\docs\plan", Tier::CodeBlock),
+            Some((r"..\docs\plan".into(), None, None))
+        );
+        assert_eq!(
+            windows_ref(r".\Makefile", Tier::Prose),
+            Some((r".\Makefile".into(), None, None))
+        );
+        assert_eq!(
+            windows_ref(r"~\notes\today.md", Tier::Prose),
+            Some((r"~\notes\today.md".into(), None, None))
+        );
+        // A directory-like word with no extension is not a path in prose.
+        assert_eq!(windows_ref(r"and\or", Tier::Prose), None);
+        assert_eq!(
+            windows_ref(r"my dir\a b.rs", Tier::InlineCode),
+            Some((r"my dir\a b.rs".into(), None, None))
+        );
+    }
+
+    #[test]
+    fn should_read_unc_and_verbatim_paths_when_windows_paths_are_read() {
+        assert_eq!(
+            windows_ref(r"\\server\share\notes.md", Tier::Prose),
+            Some((r"\\server\share\notes.md".into(), None, None))
+        );
+        assert_eq!(
+            windows_ref(r"\\?\C:\very\long\notes.md:9", Tier::InlineCode),
+            Some((r"\\?\C:\very\long\notes.md".into(), Some(9), None))
+        );
+        // The prefix alone names nothing.
+        assert_eq!(windows_ref(r"\\", Tier::Prose), None);
+    }
+
+    #[test]
+    fn should_drop_a_drive_with_no_separator_when_windows_paths_are_read() {
+        assert_eq!(windows_ref("C:notes.md", Tier::InlineCode), None);
+        assert_eq!(windows_ref("C:", Tier::InlineCode), None);
+        assert_eq!(link_candidate_in("C:notes.md", 0, true), None);
+    }
+
+    #[test]
+    fn should_keep_reading_unix_paths_when_windows_paths_are_read() {
+        assert_eq!(
+            windows_ref("src/main.rs:42:7", Tier::Prose),
+            Some(("src/main.rs".into(), Some(42), Some(7)))
+        );
+        assert_eq!(
+            windows_ref("~/notes.md", Tier::Prose),
+            Some(("~/notes.md".into(), None, None))
+        );
+        assert_eq!(windows_ref("https://example.com/a.md", Tier::Prose), None);
+        assert_eq!(windows_ref("e.g.", Tier::Prose), None);
+    }
+
+    #[test]
+    fn should_read_drive_and_share_links_when_windows_paths_are_read() {
+        let path = |href: &str| link_candidate_in(href, 0, true).map(|found| found.path);
+        assert_eq!(path("C:/x/y.md"), Some("C:/x/y.md".into()));
+        assert_eq!(path(r"C:\x\y.md"), Some(r"C:\x\y.md".into()));
+        assert_eq!(
+            path("file:///C:/x/my%20notes.md"),
+            Some("C:/x/my notes.md".into())
+        );
+        assert_eq!(path("file://localhost/C:/x/y.md"), Some("C:/x/y.md".into()));
+        assert_eq!(
+            path("file://server/share/y.md"),
+            Some(r"\\server\share\y.md".into())
+        );
+        assert_eq!(path("file:///x/y.md"), Some("/x/y.md".into()));
+        assert_eq!(path("https://example.com/y.md"), None);
+        assert_eq!(path("mailto:someone@example.com"), None);
+        let found = link_candidate_in("file:///C:/x/y.md#L12", 0, true).unwrap();
+        assert_eq!((found.path.as_str(), found.line), ("C:/x/y.md", Some(12)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn should_resolve_windows_paths_when_the_files_exist() {
+        let fs = FakeFs::default()
+            .dir(r"C:\work")
+            .file(r"C:\work\src\main.rs")
+            .file(r"C:\work\my dir\Zoë notes.md")
+            .file(r"C:\Users\me\todo.md")
+            .file(r"\\server\share\plan.md");
+        let mut bases = bases(&[r"C:\work"], None);
+        bases.home = Some(PathBuf::from(r"C:\Users\me"));
+        let found = resolve(
+            "`src\\main.rs:7` `.\\my dir\\Zoë notes.md` `~\\todo.md` \
+             `\\\\server\\share\\plan.md` `C:/work/src/../src/main.rs` `C:\\work\\gone.rs`",
+            &bases,
+            &fs,
+        );
+        let paths: Vec<_> = found
+            .iter()
+            .map(|target| target.path.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                r"C:\work\src\main.rs",
+                r"C:\work\my dir\Zoë notes.md",
+                r"C:\Users\me\todo.md",
+                r"\\server\share\plan.md",
+            ]
+        );
+        assert_eq!(found[0].line, Some(7));
     }
 
     #[test]
@@ -1049,7 +1258,7 @@ mod tests {
         let found = resolve("`src/foo.rs`", &got, &fs);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, Path::new("/w/proj/src/foo.rs"));
-        assert_eq!(found[0].label, "src/foo.rs");
+        assert_eq!(found[0].label, native("src/foo.rs"));
     }
 
     #[test]
@@ -1073,7 +1282,10 @@ mod tests {
         let fs = FakeFs::default().file("/home/me/x.md");
         let found = resolve("`~/x.md`", &bases(&["/w"], None), &fs);
         assert_eq!(found[0].path, Path::new("/home/me/x.md"));
-        assert_eq!(found[0].label, "~/x.md");
+        assert_eq!(
+            found[0].label,
+            format!("~{}x.md", std::path::MAIN_SEPARATOR)
+        );
         let nohome = Bases::default();
         assert!(resolve("`~/x.md`", &nohome, &fs).is_empty());
     }
@@ -1082,7 +1294,7 @@ mod tests {
     fn should_label_an_absolute_hit_with_its_path_when_it_is_outside_home() {
         let fs = FakeFs::default().file("/etc/x.conf");
         let found = resolve("see /etc/x.conf.", &bases(&["/w"], None), &fs);
-        assert_eq!(found[0].label, "/etc/x.conf");
+        assert_eq!(found[0].label, native("/etc/x.conf"));
     }
 
     #[test]
@@ -1164,7 +1376,10 @@ mod tests {
         let markdown = "Prose /w/p.rs first.\n\nThen `c.rs`.\n\n[l](l.md)\n";
         let found = resolve(markdown, &bases(&["/w"], None), &fs);
         let got: Vec<_> = found.iter().map(|t| t.label.as_str()).collect();
-        assert_eq!(got, ["l.md", "c.rs", "/w/p.rs"]);
+        // On Windows a path with no drive is not absolute: it is looked up
+        // under the base, and labelled by what follows the base.
+        let prose = if cfg!(windows) { "p.rs" } else { "/w/p.rs" };
+        assert_eq!(got, ["l.md", "c.rs", prose]);
     }
 
     #[test]

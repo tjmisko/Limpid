@@ -275,7 +275,8 @@ fn codex_command_selects_fixture_turn_and_records_source() {
     let meta: serde_json::Value = serde_json::from_slice(&fs::read(meta).unwrap()).unwrap();
     assert_eq!(meta["agent"], "codex");
     assert_eq!(meta["turn_spec"], "0");
-    assert_eq!(meta["source"], source.to_string_lossy().as_ref());
+    // As paths: the separators may differ on Windows.
+    assert_eq!(PathBuf::from(meta["source"].as_str().unwrap()), source);
     fs::remove_dir_all(temp).unwrap();
 }
 
@@ -416,7 +417,10 @@ fn feedback_resolves_sessions_and_reports_empty_and_unknown() {
     }
     let old = cache.join("pi-old.meta.json");
     let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    std::fs::File::open(&old)
+    // Opened for writing: Windows refuses to set times through a read-only handle.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&old)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(old_time))
         .unwrap();

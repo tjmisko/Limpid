@@ -98,7 +98,7 @@ impl EmptyPage {
                 let path = super::expand_path(&path, &self.root, None);
                 // `:e DIR`: the picker over that directory instead.
                 if path.is_dir() {
-                    let root = path.canonicalize().unwrap_or(path);
+                    let root = limpid_platform::files::canonical(&path).unwrap_or(path);
                     self.overlay.start_scope(
                         PickerScope::All,
                         root,
@@ -277,7 +277,7 @@ mod tests {
         page.poll_overlay();
         let requests = page.take_requests();
         assert!(
-            matches!(&requests[..], [WindowRequest::Open(handoff)] if handoff.path == file.canonicalize().unwrap()),
+            matches!(&requests[..], [WindowRequest::Open(handoff)] if handoff.path == limpid_platform::files::canonical(&file).unwrap()),
             "{requests:?}"
         );
         assert!(!page.closing());
@@ -340,7 +340,7 @@ mod tests {
         page.poll_overlay();
         let requests = page.take_requests();
         assert!(
-            matches!(&requests[..], [WindowRequest::Open(handoff)] if handoff.path == dir.join("plan.md").canonicalize().unwrap()),
+            matches!(&requests[..], [WindowRequest::Open(handoff)] if handoff.path == limpid_platform::files::canonical(dir.join("plan.md")).unwrap()),
             "{requests:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
@@ -412,7 +412,11 @@ mod tests {
         assert!(page.take_requests().is_empty(), "a directory is not a page");
         assert_eq!(
             page.overlay.picker_root(),
-            Some(dir.join("plans").canonicalize().unwrap().as_path())
+            Some(
+                limpid_platform::files::canonical(dir.join("plans"))
+                    .unwrap()
+                    .as_path()
+            )
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

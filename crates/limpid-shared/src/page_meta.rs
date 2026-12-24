@@ -288,16 +288,7 @@ fn strip_line_markers(line: &str) -> &str {
 /// unreserved set and `/`, so spaces and parentheses survive inside a
 /// Markdown link target.
 pub fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
-    for byte in path.as_os_str().as_encoded_bytes() {
-        let unreserved = byte.is_ascii_alphanumeric() || b"-._~/".contains(byte);
-        if unreserved {
-            url.push(char::from(*byte));
-            continue;
-        }
-        url.push_str(&format!("%{byte:02X}"));
-    }
-    url
+    limpid_platform::file_url::from_path(path)
 }
 
 /// The Markdown link that leads a feedback message: it names the response by
@@ -627,17 +618,22 @@ mod tests {
             }),
             Path::new("/c/p.md"),
         );
+        let url = file_url(&std::path::absolute("/c/p.md").unwrap());
         assert_eq!(
             link,
-            "[turn 0..=2 · responses #10–#12 · \"Use \\[SQLite\\]\"](file:///c/p.md)"
+            format!("[turn 0..=2 · responses #10–#12 · \"Use \\[SQLite\\]\"]({url})")
         );
     }
 
     #[test]
     fn should_label_turn_0_when_the_meta_has_no_turn_spec() {
+        let url = file_url(&std::path::absolute("/c/p.md").unwrap());
         assert_eq!(
             response_link(&Value::Null, Path::new("/c/p.md")),
-            "[turn 0](file:///c/p.md)"
+            format!("[turn 0]({url})")
         );
+        if cfg!(windows) {
+            assert!(url.starts_with("file:///") && url.ends_with(":/c/p.md"), "{url}");
+        }
     }
 }

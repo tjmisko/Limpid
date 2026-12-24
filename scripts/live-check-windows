@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Live check on a Windows host: launcher and viewer start, the pipe answers,
+# a document opens. Prints each step; ends only the viewer it started.
+# Run from the repository root in Git Bash: scripts/live-check-windows
+set -u
+cargo build -q -p limpid -p limpid-core -p limpid-view || exit 1
+root=$(mktemp -d)
+export LOCALAPPDATA="$(cygpath -w "$root/local")" APPDATA="$(cygpath -w "$root/roaming")"
+mkdir -p "$root/local" "$root/roaming"
+export LIMPID_WINDOW_CLASS=limpid-live-check
+doc="$root/live check Zoë.md"
+printf '# Live check\n\nHello from **winbox**. Math: $x^2$.\n\n```rust\nfn main() {}\n```\n' > "$doc"
+second="$root/second.md"
+printf '# Second\n\nAnother page.\n' > "$second"
+win() { cygpath -w "$1"; }
+pids() { tasklist //FO CSV //NH //FI "IMAGENAME eq limpid-view.exe" | grep limpid-view | cut -d, -f2 | tr -d '"'; }
+before=$(pids)
+viewers() { pids | grep -cvxF "${before:-none}"; }
+echo "== viewers before: $(pids | grep -c .)"
+echo "== 1. limpid opens a document (starts the viewer)"
+start=$(date +%s%N)
+target/debug/limpid.exe "$(win "$doc")"; code=$?
+echo "limpid exit $code in $(( ($(date +%s%N)-start)/1000000 )) ms"
+sleep 2
+echo "== new viewers after first open: $(viewers)"
+tasklist //FI "IMAGENAME eq limpid-view.exe"
+echo "== 2. a second open goes to the running viewer over the pipe"
+start=$(date +%s%N)
+target/debug/limpid.exe "$(win "$second")"; code=$?
+echo "limpid exit $code in $(( ($(date +%s%N)-start)/1000000 )) ms"
+sleep 2
+echo "== new viewers after second open: $(viewers)"
+echo "== 3. stdin page through the same pipe"
+printf '# From a pipe\n' | target/debug/limpid.exe -; echo "limpid - exit $?"
+sleep 1
+echo "== viewers still running: $(viewers)"
+echo "== 4. the document renders (viewer snapshot, no window)"
+target/debug/limpid-view.exe --snapshot 800x600 --out "$(win "$root/shot.png")" "$(win "$doc")"; echo "snapshot exit $?"
+ls -l "$root/shot.png"
+echo "== 5. end the viewer this check started (only new ones)"
+for pid in $(pids | grep -vxF "${before:-none}"); do
+  taskkill //PID "$pid" //F
+done
+sleep 1
+echo "== viewers at the end: $(viewers)"
+rm -rf "$root"

@@ -9,10 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
-use crate::unix::{find_executable, native_copy, native_read, pipe_into, shell};
-#[cfg(windows)]
-use crate::windows::{find_executable, native_copy, native_read, pipe_into, shell};
+use crate::os::{
+    clipboard::{native_copy, native_paste_image, native_read, pipe_into},
+    files::find_executable,
+    launch::shell,
+};
 
 /// How long a paste waits for the clipboard owner before giving up, so a
 /// stuck `wl-paste` cannot freeze the window.
@@ -184,6 +185,54 @@ pub fn paste_with(configured: &str) -> Result<String, String> {
     }
 }
 
+/// Save the image on the clipboard to a new private file and return its
+/// path. The file's extension says what kind of image it is. Fails when the
+/// clipboard holds no image.
+pub fn paste_image() -> Result<std::path::PathBuf, String> {
+    native_paste_image()
+}
+
+/// A `.bmp` file from a device-independent bitmap as the Windows clipboard
+/// holds it (`CF_DIB`): the same bytes behind a 14-byte file header that
+/// says where the pixels start. `None` when `dib` is not a bitmap header.
+pub fn bmp_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    let word = |at: usize| Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?));
+    let header = word(0)?;
+    // BITMAPINFOHEADER is 40 bytes; V4 and V5 are longer and start the same.
+    if header < 40 || dib.len() < header as usize {
+        return None;
+    }
+    let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
+    let compression = word(16)?;
+    let colors_used = word(32)?;
+    let palette = match bits {
+        1 | 4 | 8 if colors_used == 0 => 1u32 << bits,
+        _ => colors_used,
+    };
+    // With the 40-byte header, BI_BITFIELDS (3) puts three colour masks
+    // after it; the longer headers hold the masks themselves.
+    let masks = if header == 40 && compression == 3 {
+        12
+    } else {
+        0
+    };
+    let pixels = 14u32
+        .checked_add(header)?
+        .checked_add(masks)?
+        .checked_add(palette.checked_mul(4)?)?;
+    let size = u32::try_from(dib.len()).ok()?.checked_add(14)?;
+    if pixels > size {
+        return None;
+    }
+    let mut file = Vec::with_capacity(size as usize);
+    file.extend_from_slice(b"BM");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(&[0; 4]);
+    file.extend_from_slice(&pixels.to_le_bytes());
+    file.extend_from_slice(dib);
+    Some(file)
+}
+
 /// Run `command` and return its stdout, killing it after [`CLIPBOARD_TIMEOUT`].
 fn read_from(mut command: Command) -> Result<String, String> {
     let program = command.get_program().to_string_lossy().into_owned();
@@ -310,6 +359,68 @@ mod tests {
             detect(Direction::Paste, Platform::MacOs, none, none),
             Ok(Tool::Program(PBPASTE))
         );
+    }
+
+    /// A bitmap header of `header` bytes for a 2 by 1 image, then `rest`.
+    fn dib(header: u32, bits: u16, compression: u32, colors_used: u32, rest: usize) -> Vec<u8> {
+        let mut dib = vec![0u8; header as usize + rest];
+        dib[0..4].copy_from_slice(&header.to_le_bytes());
+        dib[4..8].copy_from_slice(&2i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&bits.to_le_bytes());
+        dib[16..20].copy_from_slice(&compression.to_le_bytes());
+        dib[32..36].copy_from_slice(&colors_used.to_le_bytes());
+        dib
+    }
+
+    fn pixel_offset(bmp: &[u8]) -> u32 {
+        u32::from_le_bytes(bmp[10..14].try_into().unwrap())
+    }
+
+    #[test]
+    fn should_put_a_file_header_before_the_bitmap_when_making_a_bmp() {
+        let source = dib(40, 32, 0, 0, 8);
+        let bmp = bmp_from_dib(&source).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(
+            u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize,
+            bmp.len()
+        );
+        assert_eq!(pixel_offset(&bmp), 14 + 40);
+        assert_eq!(&bmp[14..], source.as_slice());
+    }
+
+    #[test]
+    fn should_skip_the_palette_and_masks_when_finding_the_pixels() {
+        // 8 bits with no count: a full palette of 256 colours.
+        let bmp = bmp_from_dib(&dib(40, 8, 0, 0, 256 * 4 + 4)).unwrap();
+        assert_eq!(pixel_offset(&bmp), 14 + 40 + 256 * 4);
+        // A palette of the size the header gives.
+        let bmp = bmp_from_dib(&dib(40, 4, 0, 3, 3 * 4 + 4)).unwrap();
+        assert_eq!(pixel_offset(&bmp), 14 + 40 + 3 * 4);
+        // Three colour masks after a 40-byte header.
+        let bmp = bmp_from_dib(&dib(40, 32, 3, 0, 12 + 8)).unwrap();
+        assert_eq!(pixel_offset(&bmp), 14 + 40 + 12);
+        // A V5 header (124 bytes) holds its masks.
+        let bmp = bmp_from_dib(&dib(124, 32, 3, 0, 8)).unwrap();
+        assert_eq!(pixel_offset(&bmp), 14 + 124);
+    }
+
+    #[test]
+    fn should_refuse_bytes_that_are_not_a_bitmap_when_making_a_bmp() {
+        assert_eq!(bmp_from_dib(&[]), None);
+        assert_eq!(bmp_from_dib(&[40, 0, 0]), None);
+        // A header that claims more bytes than there are.
+        assert_eq!(bmp_from_dib(&dib(40, 32, 0, 0, 0)[..39]), None);
+        // The old 12-byte core header is not one the clipboard gives.
+        let mut core = vec![0u8; 64];
+        core[0] = 12;
+        assert_eq!(bmp_from_dib(&core), None);
+        // A palette that would start the pixels past the end.
+        assert_eq!(bmp_from_dib(&dib(40, 8, 0, 0, 16)), None);
+        // A colour count that overflows.
+        assert_eq!(bmp_from_dib(&dib(40, 32, 0, u32::MAX, 8)), None);
     }
 
     #[test]

@@ -506,8 +506,8 @@ mod tests {
         .unwrap();
         let label = page.path_label.clone().unwrap();
         assert_eq!(label.name, "note.md");
-        assert!(label.dir.starts_with('/') || label.dir.starts_with('~'));
-        assert!(label.dir.ends_with('/'));
+        assert!(label.dir.starts_with('~') || std::path::Path::new(&label.dir).is_absolute());
+        assert!(label.dir.ends_with(std::path::MAIN_SEPARATOR));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
