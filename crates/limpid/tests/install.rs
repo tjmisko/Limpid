@@ -61,6 +61,19 @@ fn should_list_the_launcher_entry_and_icon_when_dry_running_on_linux() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn should_list_the_app_when_dry_running_on_macos() {
+    let (ok, stdout, stderr) = dry_run();
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains(
+            "/nonexistent/prefix/bin/limpid-view --install-app /nonexistent/prefix/Applications"
+        ),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn should_refuse_unknown_options() {
     let output = Command::new("bash")

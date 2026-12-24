@@ -102,6 +102,10 @@ pub struct Pick {
     /// (`limpid DIR`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dir_only: bool,
+    /// List only the recent files, without searching `dir`: Limpid was
+    /// started from a menu, where the directory means nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recent_only: bool,
     /// A turn index (`limpid-core claude-index`) to pick a response from,
     /// instead of a file (`limpid --turns INDEX`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

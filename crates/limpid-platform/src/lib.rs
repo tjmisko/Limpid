@@ -3,6 +3,8 @@
 //! is `os`, and its public submodules are re-exported here under neutral names,
 //! next to the few helpers that are the same everywhere.
 
+#[cfg(unix)]
+pub mod bundle;
 pub mod clipboard;
 pub mod file_url;
 pub mod library;

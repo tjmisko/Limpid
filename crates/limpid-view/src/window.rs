@@ -51,6 +51,62 @@ fn with_class(
     attributes
 }
 
+/// The title bar and taskbar icon, from the program's own resources
+/// (build.rs). Elsewhere the icon belongs to the app, not to a window.
+#[cfg(windows)]
+fn with_icon(
+    attributes: winit::window::WindowAttributes,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    use winit::{
+        dpi::PhysicalSize,
+        platform::windows::{IconExtWindows, WindowAttributesExtWindows},
+        window::Icon,
+    };
+    let scale = event_loop
+        .primary_monitor()
+        .map_or(1.0, |monitor| monitor.scale_factor());
+    // A program without the resource, as in tests, has the system's icon.
+    let icon = |points: f64| {
+        let side = (points * scale).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok()
+    };
+    attributes
+        .with_window_icon(icon(16.0))
+        .with_taskbar_icon(icon(32.0))
+}
+
+#[cfg(not(windows))]
+fn with_icon(
+    attributes: winit::window::WindowAttributes,
+    _event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    attributes
+}
+
+/// Give a viewer started outside `Limpid.app`, such as a development build,
+/// the icon in the Dock and the app switcher. Inside it, macOS has read the
+/// icon from the bundle.
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::ClassType;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSBundle, NSData};
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: plain AppKit calls with valid arguments, on the main thread.
+    unsafe {
+        if NSBundle::mainBundle().bundleIdentifier().is_some() {
+            return;
+        }
+        let data = NSData::with_bytes(&crate::app_icon::macos_png(512));
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image));
+        }
+    }
+}
+
 /// What a window shows.
 pub trait Page {
     fn title(&self) -> String;
@@ -241,8 +297,8 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(16);
 pub type PageFactory = Box<dyn FnMut(&Handoff) -> Result<Box<dyn Page>, String>>;
 
 /// Makes the empty page a window opened with no document shows: the picker
-/// searching `dir`, over that directory only when `dir_only`.
-pub type EmptyFactory = Box<dyn FnMut(&Path, bool) -> Box<dyn Page>>;
+/// searching `dir`, listing what the request asks for.
+pub type EmptyFactory = Box<dyn FnMut(&Path, &Pick) -> Box<dyn Page>>;
 
 /// Makes the turn picker `limpid --turns INDEX` opens: called with the
 /// window's working directory and the path of a turn index that has already
@@ -515,7 +571,7 @@ impl App {
         let attributes = Window::default_attributes()
             .with_title(title.clone())
             .with_inner_size(LogicalSize::new(self.config.width, self.config.height));
-        let attributes = with_class(attributes, &class);
+        let attributes = with_icon(with_class(attributes, &class), event_loop);
         let window = Rc::new(
             event_loop
                 .create_window(attributes)
@@ -694,6 +750,8 @@ fn quit_all(windows: &mut [&mut Buffers], force: bool) -> Option<String> {
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        set_dock_icon();
         if let Some(page) = self.initial_page.take()
             && let Err(error) = self.open_page(event_loop, page, own_working_dir())
         {
@@ -737,8 +795,8 @@ impl ApplicationHandler<UserEvent> for App {
                     eprintln!("limpid-view: this viewer cannot open the picker");
                     return;
                 };
-                let dir = pick.dir.unwrap_or_else(own_working_dir);
-                let page = empty(&dir, pick.dir_only);
+                let dir = pick.dir.clone().unwrap_or_else(own_working_dir);
+                let page = empty(&dir, &pick);
                 if let Err(error) = self.open_page(event_loop, page, dir) {
                     eprintln!("limpid-view: {error}");
                 }

@@ -10,7 +10,13 @@ fn install_script() -> PathBuf {
 
 fn run(arguments: &[&str]) -> (bool, String, String) {
     let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
         .arg(install_script())
         .args(arguments)
         .output()
@@ -40,7 +46,10 @@ fn should_install_the_three_binaries_and_sync_grammars_when_dry_running() {
             || stdout.contains(r#"limpid-core.exe" grammars sync"#),
         "{stdout}"
     );
-    assert!(stdout.contains("Dry run: nothing was installed"), "{stdout}");
+    assert!(
+        stdout.contains("Dry run: nothing was installed"),
+        "{stdout}"
+    );
     assert!(!stdout.contains("Installed Limpid"), "{stdout}");
 }
 
@@ -52,6 +61,23 @@ fn should_only_announce_the_path_change_when_dry_running() {
         stdout.contains(r"+ add Z:\no such\prefix\bin to your user PATH"),
         "{stdout}"
     );
+}
+
+#[test]
+fn should_only_announce_the_start_menu_entry_when_dry_running() {
+    let (ok, stdout, stderr) = run(&["-DryRun", "-Prefix", r"Z:\no such\prefix"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains(r"Limpid.lnk for Z:\no such\prefix\bin\limpid-view.exe"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn should_leave_the_start_menu_alone_when_asked() {
+    let (ok, stdout, stderr) = run(&["-DryRun", "-NoStartMenu", "-Prefix", r"Z:\no such\prefix"]);
+    assert!(ok, "{stderr}");
+    assert!(!stdout.contains("Limpid.lnk"), "{stdout}");
 }
 
 #[test]

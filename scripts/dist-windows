@@ -21,6 +21,8 @@ Limpid for Windows (x86_64)
 Keep the three .exe files together in one folder.
 Run limpid.exe from a terminal; it starts limpid-core.exe and opens
 pages in limpid-view.exe. Nothing else needs to be installed.
+Opening limpid-view.exe itself shows your recent files; pin it to the
+taskbar or the Start menu to keep it at hand.
 TXT
 
 (cd "$root/dist" && zip -qr limpid-windows-x86_64.zip limpid-windows-x86_64)

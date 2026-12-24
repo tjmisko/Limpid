@@ -463,7 +463,7 @@ fail_cannot_start() {
     "this build of Limpid does not run on this system; build from source instead (clone the repository and run ./install.sh). $1 said: ${2:-nothing}"
 }
 
-# Launcher entry and icon (Linux).
+# Launcher entry and icon (Linux), or Limpid.app (macOS).
 
 # The same bytes as assets/limpid.svg; scripts/test-get.sh compares them.
 print_icon() {
@@ -517,10 +517,23 @@ replace_file() {
   return 1
 }
 
+# The viewer writes the app itself. An older release cannot, and says so.
+install_app() {
+  if found=$("$bin_dir/limpid-view" --install-app "$applications_dir" 2>&1); then
+    say "Added Limpid to your applications ($applications_dir/Limpid.app)"
+    return 0
+  fi
+  warn "Warning: Limpid is not in your applications; it still opens from a terminal."
+  warn "limpid-view said: $(printf '%s\n' "$found" | sed -n 1p)"
+}
+
 # Limpid works without its launcher entry, so nothing here is a failure.
 install_launcher() {
   step="add Limpid to the application launcher"
-  [ "$os" = Linux ] || return 0
+  if [ "$os" = Darwin ]; then
+    install_app
+    return 0
+  fi
   entry="$data_dir/applications/limpid.desktop"
   icon_dir="$data_dir/icons/hicolor/scalable/apps"
   if ! { mkdir -p "$data_dir/applications" "$icon_dir" &&
@@ -668,6 +681,8 @@ dry_run_report() {
   say "Would install limpid, limpid-core and limpid-view (mode 755) into $bin_dir"
   if [ "$os" = Linux ]; then
     say "Would add Limpid and its icon to the application launcher, under $data_dir"
+  else
+    say "Would add Limpid.app to $applications_dir"
   fi
   if can_build_grammars; then
     say "Would run $bin_dir/limpid-core grammars sync"
@@ -728,6 +743,7 @@ main() {
   release_label=latest
   bin_dir=
   data_dir=
+  applications_dir=
   home_dir=${HOME:-}
   home_real=
   if [ -n "$home_dir" ]; then
@@ -763,9 +779,11 @@ main() {
   if [ -n "${PREFIX:-}" ]; then
     bin_dir="${PREFIX%/}/bin"
     data_dir="${PREFIX%/}/share"
+    applications_dir="${PREFIX%/}/Applications"
   elif [ -n "$home_dir" ]; then
     bin_dir="$home_dir/.local/bin"
     data_dir=${XDG_DATA_HOME:-"$home_dir/.local/share"}
+    applications_dir="$home_dir/Applications"
   else
     fail "$step" "HOME or PREFIX to be set" "neither is set"
   fi

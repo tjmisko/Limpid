@@ -1,3 +1,6 @@
+#[cfg(unix)]
+pub mod app_bundle;
+pub mod app_icon;
 pub mod buffers;
 pub mod cli;
 pub mod clipboard;
@@ -7,6 +10,8 @@ pub mod feedback;
 pub mod goto_file;
 pub mod helpers;
 pub mod layout;
+#[cfg(unix)]
+pub mod login_path;
 pub mod nav;
 pub mod page;
 pub mod paint;

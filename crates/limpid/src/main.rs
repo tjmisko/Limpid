@@ -387,7 +387,7 @@ fn open_turn_picker(scheme: Scheme, index: &Path) -> Result<(), Box<dyn Error>> 
 /// The picker in a process of its own, for a separate viewer or the bridge.
 /// `dir` lists only the files under it (`limpid DIR`).
 fn pick_file(scheme: Scheme, dir: Option<&Path>) -> Result<Option<PathBuf>, Box<dyn Error>> {
-    let executable = limpid_platform::process::exe_sibling_or_path("limpid-view");
+    let executable = viewer_program();
     let mut command = Command::new(executable);
     command.arg("--picker").arg(scheme_flag(scheme));
     if let Some(dir) = dir {
@@ -546,8 +546,20 @@ fn launch_error(error: &std::io::Error) -> String {
 }
 
 fn viewer_command() -> Result<Command, Box<dyn Error>> {
-    let executable = limpid_platform::process::exe_sibling_or_path(VIEWER);
-    Ok(detached_command(executable))
+    Ok(detached_command(viewer_program()))
+}
+
+/// The viewer beside this program. On macOS, its link in `Limpid.app` when it
+/// has one, which gives its windows the app's name and icon.
+fn viewer_program() -> PathBuf {
+    let program = limpid_platform::process::exe_sibling_or_path(VIEWER);
+    #[cfg(target_os = "macos")]
+    if let Some(in_app) =
+        limpid_platform::bundle::twin(&program, limpid_platform::dirs::home().as_deref())
+    {
+        return in_app;
+    }
+    program
 }
 
 /// The viewer outlives the caller, so it must not share the caller's process

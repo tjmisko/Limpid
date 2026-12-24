@@ -5,7 +5,9 @@ use limpid_core::transport::Scheme;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: limpid-view [--dark|--light] [--separate] [--socket PATH] \
-[--picker [--picker-mode MODE]] [--snapshot WxH [--scale S] --out FILE.png] TARGET";
+[--picker [--picker-mode MODE]] [--snapshot WxH [--scale S] --out FILE.png] TARGET\n       \
+limpid-view --install-app DIR (macOS: write Limpid.app in DIR)\n       \
+limpid-view with no arguments opens the recent-file picker";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -24,6 +26,8 @@ pub struct Args {
     pub socket: Option<PathBuf>,
     pub snapshot: Option<Snapshot>,
     pub target: Option<PathBuf>,
+    /// The folder to write `Limpid.app` in; nothing is opened.
+    pub install_app: Option<PathBuf>,
 }
 
 pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -36,6 +40,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args, String
     let mut scale = None;
     let mut out = None;
     let mut target = None;
+    let mut install_app = None;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let mut value = |name: &str| {
@@ -52,6 +57,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args, String
                 picker = true;
                 picker_scope = PickerScope::parse(&value("--picker-mode")?)?;
             }
+            "--install-app" => install_app = Some(PathBuf::from(value("--install-app")?)),
             "--socket" => socket = Some(PathBuf::from(value("--socket")?)),
             "--snapshot" => {
                 let text = value("--snapshot")?;
@@ -104,6 +110,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Args, String
         socket,
         snapshot,
         target,
+        install_app,
     })
 }
 
@@ -173,6 +180,14 @@ mod tests {
     fn should_reject_unknown_flags_and_extra_targets() {
         assert!(parse_words("--wat").unwrap_err().contains("--wat"));
         assert!(parse_words("a.md b.md").unwrap_err().contains("b.md"));
+    }
+
+    #[test]
+    fn should_take_the_folder_for_the_app_when_given() {
+        let args = parse_words("--install-app /Applications").unwrap();
+        assert_eq!(args.install_app, Some("/Applications".into()));
+        assert!(parse_words("--install-app").is_err());
+        assert_eq!(parse_words("").unwrap().install_app, None);
     }
 
     #[test]
