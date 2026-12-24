@@ -131,6 +131,7 @@ mod tests {
             Some(Request::Pick(Pick {
                 dir: Some("/notes".into()),
                 dir_only: true,
+                recent_only: false,
                 turns: None,
             }))
         );
@@ -139,6 +140,7 @@ mod tests {
             Some(Request::Pick(Pick {
                 dir: Some("/notes".into()),
                 dir_only: false,
+                recent_only: false,
                 turns: None,
             }))
         );
@@ -154,6 +156,7 @@ mod tests {
             Some(Request::Pick(Pick {
                 dir: None,
                 dir_only: false,
+                recent_only: false,
                 turns: Some("/cache/claude-ab-index.json".into()),
             }))
         );
@@ -165,6 +168,7 @@ mod tests {
             Some(Request::Pick(Pick {
                 dir: Some("/work".into()),
                 dir_only: false,
+                recent_only: false,
                 turns: Some("/cache/claude-ab-index.json".into()),
             })),
             "a working directory may come with the index"

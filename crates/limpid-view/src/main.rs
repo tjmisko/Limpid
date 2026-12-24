@@ -4,7 +4,7 @@ use limpid_core::{
     doc::Mode,
     page_meta::is_agent_page,
     settings::{Settings, ZoomSetting},
-    transport::{Handoff, Scheme},
+    transport::{Handoff, Pick, Scheme},
 };
 use limpid_view::{
     cli::{self, Args, Snapshot},
@@ -43,6 +43,12 @@ fn run() -> Result<(), String> {
     limpid_core::recent::enable_touch();
     let args =
         cli::parse(std::env::args().skip(1)).map_err(|error| format!("{error}\n{}", cli::USAGE))?;
+    // The Dock, Spotlight, the Start menu and a double click give no
+    // arguments; `limpid` always names a scheme.
+    let from_menu = std::env::args_os().len() == 1;
+    if from_menu && open_in_running_viewer(&args)? {
+        return Ok(());
+    }
     let paths = limpid_view::paths::paths();
     let settings = match paths.config_dir() {
         Some(dir) => Settings::load_from(&dir).map_err(|error| error.to_string())?,
@@ -56,7 +62,28 @@ fn run() -> Result<(), String> {
     if args.picker {
         return run_picker(args, &settings, fonts);
     }
-    run_windows(args, settings, fonts)
+    run_windows(args, settings, fonts, from_menu)
+}
+
+/// What a menu asks for: the recent files. A search of the whole home
+/// directory would be slow, and on macOS it would raise a permission
+/// question for each protected folder in it.
+fn menu_pick() -> Pick {
+    Pick {
+        dir: limpid_platform::dirs::home(),
+        recent_only: true,
+        ..Pick::default()
+    }
+}
+
+/// Ask a viewer that already runs for the menu's window. False when none does.
+fn open_in_running_viewer(args: &Args) -> Result<bool, String> {
+    let socket = socket_path(args)?;
+    if limpid_platform::ipc::connect(&socket).is_err() {
+        return Ok(false);
+    }
+    limpid_core::transport::send_pick(&socket, &menu_pick()).map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 /// Set to anything to paint the focus band and status bar into snapshots.
@@ -212,7 +239,12 @@ impl Closer for WindowCloser {
     }
 }
 
-fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(), String> {
+fn run_windows(
+    args: Args,
+    settings: Settings,
+    fonts: SharedFonts,
+    from_menu: bool,
+) -> Result<(), String> {
     // Tests set a window class so a compositor rule can keep their windows off
     // the live desktop; the same variable switches on the test-only close request.
     let test_class = std::env::var("LIMPID_WINDOW_CLASS")
@@ -293,6 +325,11 @@ fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(),
             });
         });
         socket = Some(path);
+        if from_menu {
+            proxy
+                .send_event(UserEvent::Pick(menu_pick()))
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(target) = &args.target {
             proxy
                 .send_event(UserEvent::Open(handoff_for(target, args.scheme)))
@@ -325,9 +362,11 @@ fn run_windows(args: Args, settings: Settings, fonts: SharedFonts) -> Result<(),
         Ok(Box::new(page) as Box<dyn Page>)
     });
     let picker_scope = args.picker_scope;
-    let empty: EmptyFactory = Box::new(move |dir: &Path, dir_only: bool| {
-        let scope = if dir_only {
+    let empty: EmptyFactory = Box::new(move |dir: &Path, pick: &Pick| {
+        let scope = if pick.dir_only {
             PickerScope::All
+        } else if pick.recent_only {
+            PickerScope::RecentOnly
         } else {
             picker_scope
         };

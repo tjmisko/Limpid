@@ -5,7 +5,8 @@ use limpid_core::transport::Scheme;
 use std::path::PathBuf;
 
 pub const USAGE: &str = "usage: limpid-view [--dark|--light] [--separate] [--socket PATH] \
-[--picker [--picker-mode MODE]] [--snapshot WxH [--scale S] --out FILE.png] TARGET";
+[--picker [--picker-mode MODE]] [--snapshot WxH [--scale S] --out FILE.png] TARGET\n       \
+limpid-view with no arguments opens the recent-file picker";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {

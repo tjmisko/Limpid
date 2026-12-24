@@ -241,8 +241,8 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(16);
 pub type PageFactory = Box<dyn FnMut(&Handoff) -> Result<Box<dyn Page>, String>>;
 
 /// Makes the empty page a window opened with no document shows: the picker
-/// searching `dir`, over that directory only when `dir_only`.
-pub type EmptyFactory = Box<dyn FnMut(&Path, bool) -> Box<dyn Page>>;
+/// searching `dir`, listing what the request asks for.
+pub type EmptyFactory = Box<dyn FnMut(&Path, &Pick) -> Box<dyn Page>>;
 
 /// Makes the turn picker `limpid --turns INDEX` opens: called with the
 /// window's working directory and the path of a turn index that has already
@@ -737,8 +737,8 @@ impl ApplicationHandler<UserEvent> for App {
                     eprintln!("limpid-view: this viewer cannot open the picker");
                     return;
                 };
-                let dir = pick.dir.unwrap_or_else(own_working_dir);
-                let page = empty(&dir, pick.dir_only);
+                let dir = pick.dir.clone().unwrap_or_else(own_working_dir);
+                let page = empty(&dir, &pick);
                 if let Err(error) = self.open_page(event_loop, page, dir) {
                     eprintln!("limpid-view: {error}");
                 }
