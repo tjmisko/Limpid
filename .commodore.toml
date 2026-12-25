@@ -1,0 +1,12 @@
+# Builds, tests and lints go through Commodore: `commodore run -- cargo test`.
+# `scripts/check` runs the checks GitHub runs, on the Commodore hosts.
+
+[run]
+# No os: a job runs on hosts of the submitting machine's os.
+# `--needs os=macos` or `--needs os=windows` sends one to another.
+needs = []
+
+[cache]
+# A new branch's build tree starts from main's, so its first build compiles
+# only what differs.
+golden = "main"
