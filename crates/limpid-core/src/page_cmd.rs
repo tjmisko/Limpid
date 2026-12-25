@@ -585,11 +585,7 @@ mod tests {
     };
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = limpid_testkit::socket_root().join(format!(
-            "limpid-page-cmd-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let dir = limpid_testkit::socket_root().join(format!("lp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

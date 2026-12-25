@@ -9,6 +9,12 @@ compiler.
 A running viewer keeps the old binary. Save open pages (`:wq`), then
 `pkill -x limpid-view`; the next `limpid` open starts a fresh viewer.
 
+## Checks
+
+GitHub runs the checks on every push and pull request. `scripts/check` runs
+the same ones on the Commodore hosts at once, before a push. For one check,
+name it: `scripts/check macos-test`.
+
 ## Pull requests
 
 Every pull request body has a `## Review focus` section in the format of
