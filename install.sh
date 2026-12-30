@@ -4,6 +4,9 @@
 #   ./install.sh                  native viewer, command and helpers, and the
 #                                 launcher entry (Linux) or Limpid.app (macOS)
 #   ./install.sh --dry-run        print what would run, change nothing
+#
+# A viewer running from $PREFIX/bin saves and closes its pages and exits, so the
+# next page opens in the new one.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +24,7 @@ for argument in "$@"; do
   case "$argument" in
     --dry-run) dry_run=1 ;;
     -h | --help)
-      sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -92,7 +95,43 @@ case "$(uname -s)" in
   Darwin) install_app ;;
 esac
 
+# The process ids of the viewers started from this prefix or its app. A
+# replaced program's path ends in " (deleted)" on Linux.
+running_viewers() {
+  local pid program
+  command -v pgrep >/dev/null || return 0
+  for pid in $(pgrep -U "$(id -u)" -x limpid-view || true); do
+    program="$(readlink "/proc/$pid/exe" 2>/dev/null || ps -o comm= -p "$pid" 2>/dev/null || true)"
+    case "${program% (deleted)}" in
+      "$bin_dir/limpid-view" | "$prefix/bin/limpid-view" | "$applications_dir/Limpid.app/"*) echo "$pid" ;;
+    esac
+  done
+}
+
+# On SIGTERM a viewer saves and sends every page, then exits. One that cannot
+# save a page stays open; it is never killed, which would lose the page.
+stop_viewers() {
+  local bin_dir pids deadline
+  bin_dir="$(cd "$prefix/bin" && pwd -P)"
+  pids="$(running_viewers)"
+  [ -n "$pids" ] || return 0
+  # One may exit by itself before the signal reaches it.
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null || true
+  deadline=$((SECONDS + ${LIMPID_STOP_TIMEOUT:-15}))
+  while [ -n "$(running_viewers)" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "install: the running viewer did not close, so it is still the old version; a page may have failed to save. Look at its message, then quit it" >&2
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "Saved and closed the running viewer; the next page opens in the new one"
+}
+
 run "$prefix/bin/limpid-core" grammars sync
+# Last: the install may have been started from the viewer (`:!./install.sh`).
+run stop_viewers
 if [ "$dry_run" = 1 ]; then
   echo "Dry run: nothing was installed"
 else
