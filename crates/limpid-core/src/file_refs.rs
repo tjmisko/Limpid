@@ -432,7 +432,35 @@ fn looks_like_code(path: &str) -> bool {
         || path.contains(['(', ')', '=', ';', '{', '<', '>', '|', '*'])
 }
 
-fn prose_shaped(path: &str, windows: bool) -> bool {
+/// Whether every `(` in `path` is closed and every `)` was opened.
+fn has_balanced_parentheses(path: &str) -> bool {
+    let mut open = 0usize;
+    for c in path.chars() {
+        match c {
+            '(' => open += 1,
+            ')' if open == 0 => return false,
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    open == 0
+}
+
+/// Whether a whole code span reads as code rather than a file name. A span
+/// that starts like a path is never code, and a name with an extension may
+/// hold parentheses: `Plan (draft).md`. Resolution drops what does not exist.
+fn code_span_looks_like_code(path: &str, windows: bool) -> bool {
+    if is_anchored(path, windows) {
+        return false;
+    }
+    if has_extension(path, windows) && has_balanced_parentheses(path) {
+        return looks_like_code(&path.replace(['(', ')'], ""));
+    }
+    looks_like_code(path)
+}
+
+/// Whether `path` starts at the root, the home directory, `.` or `..`.
+fn is_anchored(path: &str, windows: bool) -> bool {
     let anchored = path.len() > 1
         && ["/", "~/", "./", "../"]
             .iter()
@@ -442,8 +470,11 @@ fn prose_shaped(path: &str, windows: bool) -> bool {
             || ["~\\", ".\\", "..\\", "\\\\"]
                 .iter()
                 .any(|prefix| path.len() > prefix.len() && path.starts_with(prefix)));
-    anchored
-        || anchored_windows
+    anchored || anchored_windows
+}
+
+fn prose_shaped(path: &str, windows: bool) -> bool {
+    is_anchored(path, windows)
         || (path.contains(|c| is_separator(c, windows)) && has_extension(path, windows))
 }
 
@@ -453,7 +484,11 @@ fn candidate(raw: &str, tier: Tier, at: usize) -> Option<FileRef> {
 
 fn candidate_in(raw: &str, tier: Tier, at: usize, windows: bool) -> Option<FileRef> {
     let cleaned = clean(raw, windows)?;
-    if looks_like_code(&cleaned.path) {
+    let code = match tier {
+        Tier::InlineCode => code_span_looks_like_code(&cleaned.path, windows),
+        Tier::Link | Tier::Prose | Tier::CodeBlock => looks_like_code(&cleaned.path),
+    };
+    if code {
         return None;
     }
     let shaped = match tier {
@@ -941,6 +976,38 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_punctuation_when_an_anchored_path_is_in_a_code_span() {
+        for path in [
+            "~/plans/2026-12-30 - Declared Checks (draft).md",
+            "/abs/a=b;c.md",
+            "./notes (1)/README",
+            "../x {old}.md",
+        ] {
+            assert_eq!(only(&format!("Read `{path}`.")).path, path);
+        }
+    }
+
+    #[test]
+    fn should_keep_parentheses_when_a_relative_name_has_an_extension() {
+        let found = only("Read `planning/Foo (draft).md:12`.");
+        assert_eq!(found.path, "planning/Foo (draft).md");
+        assert_eq!(found.line, Some(12));
+        assert_eq!(only("Read `Foo (draft).md`.").path, "Foo (draft).md");
+    }
+
+    #[test]
+    fn should_reject_a_relative_name_when_its_parentheses_do_not_make_a_file_name() {
+        for code in ["foo(a/b)", "a)b(.rs", "a (b.rs", "f(x) = y.rs", "-f (a).rs"] {
+            assert!(paths(&format!("`{code}`")).is_empty(), "{code}");
+        }
+    }
+
+    #[test]
+    fn should_still_reject_parentheses_when_the_path_is_in_prose() {
+        assert!(paths("see ~/a(b).md and src/a(b).md now").is_empty());
+    }
+
+    #[test]
     fn should_strip_trailing_punctuation_and_wrapping_when_cleaning() {
         for (markdown, path) in [
             ("see src/a.rs.", "src/a.rs"),
@@ -1275,6 +1342,21 @@ mod tests {
         let fs = FakeFs::default().file("/w/my notes.md");
         let found = resolve("`my notes.md`", &bases(&["/w"], None), &fs);
         assert_eq!(found[0].path, Path::new("/w/my notes.md"));
+    }
+
+    #[test]
+    fn should_resolve_a_path_with_parentheses_when_it_is_in_a_code_span() {
+        let fs = FakeFs::default().file("/home/me/plans/2026 - Checks (draft).md");
+        let found = resolve(
+            "Not built yet: `~/plans/2026 - Checks (draft).md`",
+            &bases(&["/w"], None),
+            &fs,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].path,
+            Path::new("/home/me/plans/2026 - Checks (draft).md")
+        );
     }
 
     #[test]
