@@ -6,8 +6,9 @@ Put questions that need the user's answer under a `## Questions` heading as a nu
 `limpid-view` into `${PREFIX:-$HOME/.local}/bin`. Needs Cargo, Git and a C
 compiler.
 
-A running viewer keeps the old binary. Save open pages (`:wq`), then
-`pkill -x limpid-view`; the next `limpid` open starts a fresh viewer.
+It then has the running viewer save, send and close every open page and exit,
+so the next `limpid` open starts the new one. A viewer that cannot save a page
+stays open and the script says so. Don't tell the user to do any of this by hand.
 
 ## Pull requests
 

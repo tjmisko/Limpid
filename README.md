@@ -88,6 +88,9 @@ runs `limpid-core grammars sync`, which downloads and compiles the configured
 tree-sitter grammars; that step is what needs `git` and the compiler. Cargo
 builds never invoke Node or npm.
 
+If Limpid is running, `install.sh` then has it save, send and close its open
+pages and exit, so the next page opens in the new version.
+
 On Linux both installers also add Limpid and its icon to the application
 launcher: `applications/limpid.desktop` and
 `icons/hicolor/scalable/apps/limpid.svg` under `~/.local/share` (or
