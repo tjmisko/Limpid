@@ -140,7 +140,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = Path::new("/tmp").join(format!("limpid-ipc-{name}-{}", std::process::id()));
+        let dir = limpid_testkit::socket_root()
+            .join(format!("lp-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

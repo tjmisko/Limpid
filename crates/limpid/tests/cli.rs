@@ -49,11 +49,7 @@ fn listening(socket: &Path) -> bool {
 
 #[test]
 fn markdown_open_hands_the_file_to_the_view() {
-    let directory = socket_root().join(format!(
-        "limpid-front-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let directory = socket_root().join(format!("limpid-front-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let source = directory.join("notes.md");
     fs::write(
@@ -98,11 +94,7 @@ fn markdown_open_hands_the_file_to_the_view() {
 
 #[test]
 fn should_hand_the_first_file_and_the_whole_argument_list_when_given_several() {
-    let directory = std::env::temp_dir().join(format!(
-        "limpid-args-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let directory = std::env::temp_dir().join(format!("limpid-args-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let names = ["a.md", "b.md", "c.md"];
     for name in names {
@@ -165,11 +157,7 @@ fn pick_frame(runtime: &Path, cwd: &Path, args: &[&str]) -> String {
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     // Under `/tmp`, not `temp_dir()`: the socket path must stay shorter than
     // `SUN_LEN`, and the macOS temporary directory alone uses half of it.
-    let directory = limpid_testkit::socket_root().join(format!(
-        "limpid-{name}-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let directory = limpid_testkit::socket_root().join(format!("lp-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).unwrap();
     limpid_platform::files::canonical(&directory).unwrap()
@@ -254,11 +242,7 @@ fn should_refuse_out_as_an_unknown_option_when_it_is_given() {
 
 #[test]
 fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
-    let directory = socket_root().join(format!(
-        "limpid-agent-route-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let directory = socket_root().join(format!("lp-agent-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let page = directory.join("claude-abc.md");
     fs::write(&page, "# Answer\n").unwrap();
@@ -293,11 +277,7 @@ fn should_keep_feedback_in_the_sidecar_when_the_target_is_an_agent_page() {
 
 #[test]
 fn standard_input_opens_as_cached_markdown_in_the_view() {
-    let directory = socket_root().join(format!(
-        "limpid-stdin-route-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    let directory = socket_root().join(format!("lp-stdin-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let receiver = receive_view_handoff(&directory, Scheme::Dark);
     let mut child = Command::new(env!("CARGO_BIN_EXE_limpid"))
@@ -379,7 +359,7 @@ fn should_refuse_plain_html_when_it_is_one_of_several_targets() {
 fn should_ignore_a_leftover_viewer_variable_when_opening_markdown() {
     // Under /tmp: a socket path has to fit in SUN_LEN, and macOS's own
     // temporary directory is too deep for that.
-    let directory = socket_root().join(format!("limpid-leftover-viewer-{}", std::process::id()));
+    let directory = socket_root().join(format!("lp-leftover-{}", std::process::id()));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).unwrap();
     let source = directory.join("a.md");

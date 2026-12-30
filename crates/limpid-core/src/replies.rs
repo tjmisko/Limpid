@@ -1709,11 +1709,8 @@ mod tests {
 
     impl DeliveryFixture {
         fn new(name: &str) -> Self {
-            let directory = limpid_testkit::socket_root().join(format!(
-                "limpid-delivery-{name}-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
+            let directory = limpid_testkit::socket_root()
+                .join(format!("lp-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&directory);
             fs::create_dir_all(&directory).unwrap();
             let page = directory.join("agent.md");

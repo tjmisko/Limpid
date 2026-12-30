@@ -10,6 +10,12 @@ It then has the running viewer save, send and close every open page and exit,
 so the next `limpid` open starts the new one. A viewer that cannot save a page
 stays open and the script says so. Don't tell the user to do any of this by hand.
 
+## Checks
+
+GitHub runs the checks on every push and pull request. `scripts/check` runs
+the same ones on the Commodore hosts at once, before a push. For one check,
+name it: `scripts/check macos-test`.
+
 ## Pull requests
 
 Every pull request body has a `## Review focus` section in the format of

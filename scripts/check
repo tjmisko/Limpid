@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Run the checks of .github/workflows/rust.yml on the Commodore hosts,
+# all at the same time. Prints one line per check and exits 1 if any failed.
+#
+#   scripts/check                    every check
+#   scripts/check linux-test ...     only the named ones
+#   scripts/check --list             their names
+#
+# A check that already ran on this very source is not run again: Commodore
+# hands back its result.
+set -uo pipefail
+unset CDPATH
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+
+all=(linux-test linux-lint view-libraries windows-cross macos-test macos-lint windows-test windows-release)
+
+# shellcheck disable=SC2016 # expanded on the host that runs the job
+# Tests that write recent files and history must not touch the host's own.
+isolate='export XDG_DATA_HOME=$PWD/target/xdg/data XDG_CACHE_HOME=$PWD/target/xdg/cache XDG_STATE_HOME=$PWD/target/xdg/state'
+
+# Tests that cannot pass inside a job's sandbox, whatever the code does.
+# goosebook: its pdflatex has no format file there.
+linux_skips=(
+  math::latex::tests::should_draw_equation_number_when_environment_is_numbered
+  math::latex::tests::should_keep_display_within_the_line_when_it_is_numbered_or_an_environment
+  math::latex::tests::should_not_cut_off_formula_when_display_is_wider_than_the_line
+  math::latex::tests::should_set_display_tight_vertically_when_environment_is_top_level
+  math::latex::tests::should_typeset_align_with_tag_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_alignat_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_equation_with_split_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_gather_star_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_plain_display_integral_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_tag_when_pdflatex_is_installed
+  math::latex::tests::should_typeset_with_real_pdflatex_when_installed
+)
+# macOS: the sandbox denies `ps` and the clipboard.
+macos_skips=(
+  helpers::tests::should_kill_a_child_and_its_children_when_the_time_limit_passes
+  helpers::tests::should_kill_running_children_when_dropped
+  tests::should_lead_its_own_process_group_when_spawned_detached
+  tests::should_start_a_child_that_outlives_nothing_it_is_not_told_to
+  unix::clipboard::tests::should_copy_and_read_through_the_wayland_clipboard
+  unix::launch::tests::should_lead_its_own_process_group_when_detached
+  unix::process::tests::should_kill_the_children_of_a_group_when_it_is_killed
+)
+
+# test_command SKIP...: the whole suite but for the named tests.
+test_command() {
+  printf '%s; cargo test --locked --workspace --no-fail-fast --' "$isolate"
+  printf ' --skip %s' "$@"
+}
+
+# The memory hint keeps a check's first run on a host from running alone, and
+# the time limit keeps a hung one from holding up everyone's queue.
+on() {
+  commodore run --mem 3G --max-run 45m --intent "check $branch: $name" "$@"
+}
+
+run_check() {
+  case "$1" in
+    # goosebook: on nlessfun the launcher's tests find its live SSH bridge.
+    linux-test) on --host goosebook --needs os=linux -- sh -c "$(test_command "${linux_skips[@]}")" ;;
+    # The launcher stays free of the parser, the grammars and the math engine.
+    # The one-line installer runs against fake releases: no network.
+    linux-lint)
+      on --needs os=linux -- sh -c 'scripts/check-launcher-deps &&
+        cargo clippy --locked --workspace --all-targets -- -D warnings && scripts/test-get.sh'
+      ;;
+    # A container host builds outside target/.
+    view-libraries)
+      # shellcheck disable=SC2016 # expanded on the host that runs the job
+      on --needs os=linux -- sh -c 'cargo build --release --locked -p limpid-view &&
+        scripts/check-view-libraries "${CARGO_TARGET_DIR:-target}/release"'
+      ;;
+    # goosebook has mingw-w64, which the release's Windows zip is built with.
+    windows-cross) on --host goosebook --needs os=linux -- scripts/check-windows ;;
+    macos-test) on --needs os=macos -- sh -c "$(test_command "${macos_skips[@]}")" ;;
+    macos-lint)
+      on --needs os=macos -- sh -c 'cargo clippy --locked --workspace --all-targets -- -D warnings && scripts/test-get.sh'
+      ;;
+    windows-test) on --needs os=windows -- cargo test --locked --workspace --no-fail-fast ;;
+    # The three programs as a Windows user builds them.
+    windows-release)
+      on --needs os=windows -- cmd /c 'cargo build --release --locked -p limpid -p limpid-core -p limpid-view && target\release\limpid.exe --help'
+      ;;
+  esac
+}
+
+if [ "${1:-}" = --list ]; then
+  printf '%s\n' "${all[@]}"
+  exit 0
+fi
+checks=("$@")
+[ $# -gt 0 ] || checks=("${all[@]}")
+for name in "${checks[@]}"; do
+  case " ${all[*]} " in
+    *" $name "*) ;;
+    *)
+      echo "check: no check named $name; see scripts/check --list" >&2
+      exit 2
+      ;;
+  esac
+done
+command -v commodore >/dev/null || { echo "check: commodore is not installed" >&2; exit 2; }
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+commit="$(git rev-parse --short HEAD)"
+[ -z "$(git status --porcelain)" ] || commit="$commit with uncommitted changes"
+logs="$PWD/target/check"
+mkdir -p "$logs"
+echo "Checking $branch at $commit"
+
+for name in "${checks[@]}"; do
+  {
+    run_check "$name" >|"$logs/$name.log" 2>&1 </dev/null
+    status=$?
+    echo "$status" >|"$logs/$name.status"
+    if [ "$status" = 0 ]; then echo "ok      $name"; else echo "FAILED  $name (exit $status): $logs/$name.log"; fi
+  } &
+done
+wait
+
+failed=0
+for name in "${checks[@]}"; do
+  [ "$(cat "$logs/$name.status")" = 0 ] || failed=$((failed + 1))
+done
+if [ "$failed" -gt 0 ]; then
+  echo "$failed of ${#checks[@]} checks failed for $commit"
+  exit 1
+fi
+echo "All ${#checks[@]} checks passed for $commit"
+echo "Not run: ${#linux_skips[@]} LaTeX tests on Linux and ${#macos_skips[@]} tests on macOS that a job's sandbox blocks (listed in scripts/check)"

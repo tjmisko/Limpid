@@ -49,10 +49,10 @@ impl Opener for CountingViewer {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::path::Path::new("/tmp")
+    let dir = limpid_testkit::socket_root()
         .canonicalize()
         .unwrap()
-        .join(format!("limpid-resilience-{name}-{}", std::process::id()));
+        .join(format!("lp-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

@@ -235,12 +235,25 @@ pub fn read_line(reader: &mut impl std::io::Read) -> String {
 
 /// A directory to make short-lived sockets under. `/tmp` on Unix, not
 /// `temp_dir()`: a socket path must stay shorter than `SUN_LEN`, and the
-/// macOS temporary directory uses half of it.
+/// macOS temporary directory uses half of it. A Commodore job on macOS may not
+/// write in `/tmp`; its own temporary directory leaves about 30 characters
+/// for the name of a folder here, so keep those short.
 pub fn socket_root() -> PathBuf {
-    if cfg!(unix) {
-        return PathBuf::from("/tmp");
+    let shared = PathBuf::from("/tmp");
+    if cfg!(unix) && writable(&shared) {
+        return shared;
     }
     std::env::temp_dir()
+}
+
+fn writable(dir: &std::path::Path) -> bool {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!("limpid-probe-{}-{next}", std::process::id()));
+    let made = std::fs::create_dir(&probe).is_ok();
+    let _ = std::fs::remove_dir(&probe);
+    made
 }
 
 /// Run the script and exit, when this process was started as a stub.
