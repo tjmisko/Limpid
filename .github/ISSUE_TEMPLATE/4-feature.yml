@@ -1,0 +1,20 @@
+name: Feature
+description: Something new, or a change to how something works.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: "What you want to do"
+      description: "The outcome you want, before any design for it."
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: "What you do today instead"
+  - type: textarea
+    id: done
+    attributes:
+      label: "How we will know it works"
+      description: "What a user can see or run when this is done."

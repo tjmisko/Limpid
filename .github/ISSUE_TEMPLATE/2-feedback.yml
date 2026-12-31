@@ -1,0 +1,54 @@
+name: Agent connection
+description: /read does not open, or comments and answers do not reach the agent.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Agent responses often hold private code and paths. Remove what you would not publish.
+  - type: input
+    id: harness
+    attributes:
+      label: "Agent and version"
+      placeholder: "Claude Code 2.1.318"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: "What happened, and what you expected"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: "limpid setup claude --check"
+      description: "Use codex or pi in place of claude if that is your agent."
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: remote
+    attributes:
+      label: "Is the agent on another machine, over ssh or in tmux?"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "When you installed or last updated Limpid"
+      description: "Limpid has no version command yet. If you built it yourself, give the commit."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "Operating system, desktop and terminal"
+      placeholder: "Fedora 44, Hyprland, WezTerm"
+    validations:
+      required: true
