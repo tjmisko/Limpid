@@ -1,0 +1,38 @@
+name: Page or window
+description: A page is drawn wrongly, or a key, the editor or the window does the wrong thing.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: "What happened, and what you expected"
+      description: "A screenshot helps for anything drawn wrongly."
+    validations:
+      required: true
+  - type: textarea
+    id: markdown
+    attributes:
+      label: "The Markdown that shows it"
+      description: "The smallest piece that does. Remove anything private."
+      render: markdown
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "Include the keys you pressed."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "When you installed or last updated Limpid"
+      description: "Limpid has no version command yet. If you built it yourself, give the commit."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: "Operating system, desktop and terminal"
+      placeholder: "Fedora 44, Hyprland, WezTerm"
+    validations:
+      required: true
