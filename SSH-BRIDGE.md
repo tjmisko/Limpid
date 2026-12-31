@@ -42,7 +42,7 @@ Local machine (where the windows appear):
   `limpid bridge serve [--dark|--light]` yourself.
 - In `~/.ssh/config`, for each remote host:
 
-      Host nlessfun
+      Host server
         RemoteForward /tmp/limpid-%r.sock ${XDG_RUNTIME_DIR}/limpid/hub.sock
 
   ssh expands `%r` to the remote user and `${XDG_RUNTIME_DIR}` locally
@@ -58,7 +58,7 @@ owns each connection).
   set `LIMPID_BRIDGE_PORT` to use another port.
 - In `%USERPROFILE%\.ssh\config`, for each remote host:
 
-      Host nlessfun
+      Host server
         RemoteForward /tmp/limpid-%r.sock 127.0.0.1:47213
 
   Everything on the remote side is as below. Not yet tried by hand on a
