@@ -9,7 +9,7 @@ export LOCALAPPDATA="$(cygpath -w "$root/local")" APPDATA="$(cygpath -w "$root/r
 mkdir -p "$root/local" "$root/roaming"
 export LIMPID_WINDOW_CLASS=limpid-live-check
 doc="$root/live check Zoë.md"
-printf '# Live check\n\nHello from **winbox**. Math: $x^2$.\n\n```rust\nfn main() {}\n```\n' > "$doc"
+printf '# Live check\n\nHello from **Windows**. Math: $x^2$.\n\n```rust\nfn main() {}\n```\n' > "$doc"
 second="$root/second.md"
 printf '# Second\n\nAnother page.\n' > "$second"
 win() { cygpath -w "$1"; }
