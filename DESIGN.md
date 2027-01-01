@@ -141,6 +141,8 @@ headings = ["Questions", "Open questions", "Questions for you"]
 [reply]
 command = "limpid-core send"   # or "wl-copy" for clipboard-only delivery
 
+# Open windows follow changes to [view] and [style] as the file is saved,
+# except [view.keys], which new windows take.
 [view]
 font = "sans-serif"            # family, or sans-serif / serif / monospace
 mono_font = "monospace"

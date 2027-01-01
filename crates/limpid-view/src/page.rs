@@ -350,6 +350,8 @@ pub struct DocPage {
     mode: Mode,
     doc: Doc,
     theme: Theme,
+    /// The scheme the page was opened in, which `view.theme` may override.
+    opened_scheme: Scheme,
     base_font_size: f32,
     zoom: f32,
     options: LayoutOptions,
@@ -615,14 +617,45 @@ impl DocPage {
         scheme: Scheme,
         fonts: SharedFonts,
     ) -> Self {
-        Self::with_theme(
+        let mut page = Self::with_theme(
             source,
             fallback_title,
             settings,
             theme_for(settings, scheme),
             options_for(settings),
             fonts,
-        )
+        );
+        page.opened_scheme = scheme;
+        page
+    }
+
+    /// Take the look (`[style]` and `[view]`) of `settings`, keeping the
+    /// zoom and the reading position. A rail the reader resized or toggled
+    /// stays so unless its own setting changed. Key remaps and the other
+    /// tables wait for the next window. Returns whether the look changed.
+    pub fn restyle(&mut self, settings: &Settings) -> bool {
+        let mut theme = theme_for(settings, self.opened_scheme);
+        let base_font_size = theme.font_size;
+        theme.font_size = base_font_size * self.zoom;
+        let old = &self.settings.view;
+        if settings.view.rail_width == old.rail_width {
+            theme.rail_width = self.theme.rail_width;
+        }
+        let mut options = self.options;
+        if settings.view.rail != old.rail {
+            options.rail = settings.view.rail;
+        }
+        options.code_wrap = settings.view.code_wrap;
+        self.settings.style = settings.style.clone();
+        self.settings.view = settings.view.clone();
+        if theme == self.theme && options == self.options {
+            return false;
+        }
+        self.theme = theme;
+        self.base_font_size = base_font_size;
+        self.options = options;
+        self.laid_for = None;
+        true
     }
 
     pub fn with_theme(
@@ -647,6 +680,7 @@ impl DocPage {
             fallback_title,
             mode: Mode::File,
             doc,
+            opened_scheme: theme.scheme,
             base_font_size: theme.font_size,
             zoom: 1.0,
             theme,
