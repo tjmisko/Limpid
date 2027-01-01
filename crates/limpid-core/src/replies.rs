@@ -1,12 +1,15 @@
-//! Feedback written into a Markdown file, and the sending of saved feedback to
-//! an agent. What feedback is and the sidecar it is kept in are
-//! `limpid_shared::replies`, re-exported here.
+//! Writes comments and replies into the user's Markdown file, and sends saved
+//! feedback to the agent.
+//!
+//! The feedback types and the `.replies.json` file format are in
+//! `limpid_shared::replies`. This module re-exports them.
 
-use crate::paths::Paths;
+use crate::{doc::markdown_options, paths::Paths};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{
     fs,
     io::Write,
+    ops::Range,
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -54,13 +57,19 @@ fn annotation_spans(source: &str) -> Vec<AnnotationSpan> {
         return Vec::new();
     }
     let mut spans = Vec::new();
-    let mut block_start = None;
-    for (event, range) in Parser::new(source).into_offset_iter() {
+    let mut block = None;
+    for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
         match event {
-            Event::Start(Tag::HtmlBlock) => block_start = Some(range.start),
+            Event::Start(Tag::HtmlBlock) => block = Some((range.start, String::new())),
+            // For a comment in a list item, these lines come without the item's indent.
+            Event::Html(line) => {
+                if let Some((_, raw)) = &mut block {
+                    raw.push_str(&line);
+                }
+            }
             Event::End(TagEnd::HtmlBlock) => {
-                if let Some(start) = block_start.take()
-                    && let Some(kind) = parse_annotation(&source[start..range.end])
+                if let Some((start, raw)) = block.take()
+                    && let Some(kind) = parse_annotation(&raw)
                 {
                     spans.push(AnnotationSpan {
                         start,
@@ -338,9 +347,10 @@ impl FileRevision {
                     if *byte_end > self.source.len() || !source.is_char_boundary(*byte_end) {
                         return Err("annotation source range is invalid".into());
                     }
-                    let indent = list_indent(source, *start);
+                    let (at, indent) = comment_position(source, *start, *byte_end)
+                        .ok_or("the block has no end, so a comment after it would be lost in it")?;
                     operations.push(Op::Insert {
-                        at: *byte_end,
+                        at,
                         text: format!("\n\n{}", indented(&comment_block(text), indent, true)),
                     });
                 }
@@ -363,8 +373,9 @@ impl FileRevision {
                 }
                 FileEdit::CommentDelete { start, end } => {
                     check_annotation_range(source, *start, *end)?;
+                    // Delete the indent too. Left behind, it would indent the next line.
                     operations.push(Op::Replace {
-                        start: *start,
+                        start: before_indent(source, *start),
                         end: *end,
                         text: String::new(),
                     });
@@ -484,23 +495,141 @@ fn comment_block(text: &str) -> String {
     format!("<!-- limpid comment\n{}\n-->\n", escape_comment(text))
 }
 
-/// How far a comment about the block starting at `start` is indented: the
-/// width of the list markers and spaces before it on its line, so a comment
-/// on a list item stays inside the item. Zero at the left margin and inside
-/// quotes.
-fn list_indent(source: &str, start: usize) -> usize {
-    let Some(before) = source.get(..start) else {
-        return 0;
-    };
-    let line = before.rsplit('\n').next().unwrap_or("");
-    if line.contains('>') {
-        return 0;
+#[derive(Clone, Copy, PartialEq)]
+enum ContainerKind {
+    Quote,
+    List,
+    Item,
+    Footnote,
+}
+
+/// List the quotes, lists, list items and footnotes that contain the block at
+/// `start`, outermost first. Stop at the first quote, because a comment goes
+/// after a quote and never inside it.
+fn containers_at(source: &str, start: usize) -> Vec<(ContainerKind, Range<usize>)> {
+    let mut containers = Vec::new();
+    for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
+        if range.start >= start {
+            break;
+        }
+        let kind = match event {
+            Event::Start(Tag::BlockQuote(_)) => ContainerKind::Quote,
+            Event::Start(Tag::List(_)) => ContainerKind::List,
+            Event::Start(Tag::Item) => ContainerKind::Item,
+            Event::Start(Tag::FootnoteDefinition(_)) => ContainerKind::Footnote,
+            _ => continue,
+        };
+        if start < range.end {
+            containers.push((kind, range));
+            if kind == ContainerKind::Quote {
+                break;
+            }
+        }
     }
-    let marker = ["[ ] ", "[x] ", "[X] "]
+    containers
+}
+
+/// If only spaces and tabs come before `at` on its line, return the start of
+/// the line. Otherwise return `at`.
+fn before_indent(source: &str, at: usize) -> usize {
+    let before = source[..at].trim_end_matches([' ', '\t']);
+    if before.is_empty() || before.ends_with('\n') {
+        before.len()
+    } else {
+        at
+    }
+}
+
+/// Return how many columns to indent a line so that it stays inside
+/// `containers`.
+fn container_indent(source: &str, containers: &[(ContainerKind, Range<usize>)]) -> usize {
+    let mut indent = 0;
+    for (kind, range) in containers {
+        match kind {
+            ContainerKind::Item => indent = item_indent(source, range.start),
+            ContainerKind::Footnote => indent += 4,
+            ContainerKind::List | ContainerKind::Quote => {}
+        }
+    }
+    indent
+}
+
+/// Return the column where the text of the list item at `start` begins. A tab
+/// moves to the next multiple of four.
+fn item_indent(source: &str, start: usize) -> usize {
+    let advance = |column: usize, ch: char| match ch {
+        '\t' => column + 4 - column % 4,
+        _ => column + 1,
+    };
+    // The parser may start an item at its indent, or at the newline before it
+    // when the item follows a tab. Skip to the marker.
+    let item = source[start..].trim_start_matches(['\n', ' ', '\t']);
+    let marker = source.len() - item.len();
+    let line = source[..marker].rfind('\n').map_or(0, |at| at + 1);
+    let digits = item.bytes().take_while(u8::is_ascii_digit).count();
+    let (before, rest) = source[line..].split_at(marker - line + digits + 1);
+    let marker_end = before.chars().fold(0, advance);
+    let text = rest.trim_start_matches([' ', '\t']);
+    let column = rest[..rest.len() - text.len()]
+        .chars()
+        .fold(marker_end, advance);
+    // Text more than four columns after the marker is a code block, and the item
+    // then starts one column after the marker.
+    if text.is_empty() || text.starts_with(['\r', '\n']) || column > marker_end + 4 {
+        marker_end + 1
+    } else {
+        column
+    }
+}
+
+/// Return the indent that keeps a comment about the block at `start` inside
+/// the same list item.
+fn list_indent(source: &str, start: usize) -> usize {
+    container_indent(source, &containers_at(source, start))
+}
+
+/// Find where to insert a comment about the block at `start..end`, and how far
+/// to indent it.
+///
+/// The comment normally goes right after the block. If the block is in a quote,
+/// it goes after the quote, because putting it inside would split the quote.
+///
+/// A comment after an unclosed code fence would become part of the code. In that
+/// case it goes after the list, quote or footnote that holds the fence. Returns
+/// `None` if the fence is not inside any of those.
+fn comment_position(source: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let containers = containers_at(source, start);
+    source.get(..end)?;
+    let top = containers.first().map_or(start, |(_, range)| range.start);
+    let top = source.get(..top)?.rfind('\n').map_or(0, |at| at + 1);
+    let in_quote = matches!(containers.last(), Some((ContainerKind::Quote, _)));
+    let after_block = (!in_quote).then(|| {
+        let indent = container_indent(source, &containers);
+        (before_indent(source, end), indent)
+    });
+    let after_containers = containers
         .iter()
-        .find(|marker| line.ends_with(*marker))
-        .map_or(0, |marker| marker.len());
-    line.len() - marker
+        .enumerate()
+        .rev()
+        .filter(|(_, (kind, _))| *kind != ContainerKind::Item)
+        .map(|(depth, (_, range))| {
+            let at = before_indent(source, range.end);
+            let at = at - usize::from(source[..at].ends_with('\n'));
+            (at, container_indent(source, &containers[..depth]))
+        });
+    after_block
+        .into_iter()
+        .chain(after_containers)
+        .find(|(at, indent)| {
+            let Some(before) = source.get(top..*at) else {
+                return false;
+            };
+            let comment = indented(&comment_block(""), *indent, true);
+            let start = before.len() + 2 + indent;
+            annotation_spans(&format!("{before}\n\n{comment}"))
+                .iter()
+                .any(|span| span.start == start)
+        })
 }
 
 /// `text` with `indent` spaces before every line that has text, the first
@@ -1093,6 +1222,10 @@ pub fn deliver_with_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        doc::{self, Block, BlockKind, Doc, Mode},
+        settings::Settings,
+    };
 
     limpid_testkit::stub!();
 
@@ -1275,6 +1408,37 @@ mod tests {
     }
 
     #[test]
+    fn puts_a_comment_after_the_quote_when_it_is_about_a_block_in_one() {
+        for (source, expected) in [
+            (
+                "> a\n>\n> ```\n> x\n> ```\n>\n> b\n\nafter\n",
+                "> a\n>\n> ```\n> x\n> ```\n>\n> b\n\n<!-- limpid comment\nnote\n-->\n\n\nafter\n",
+            ),
+            (
+                "- > ```\n  > x\n  > ```\n  > b\n- two\n",
+                "- > ```\n  > x\n  > ```\n  > b\n\n  <!-- limpid comment\n  note\n  -->\n\n- two\n",
+            ),
+        ] {
+            let path = std::env::temp_dir().join(format!(
+                "limpid-quote-comment-{}-{:?}.md",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            fs::write(&path, source).unwrap();
+            let revision = FileRevision::open(&path).unwrap();
+            revision
+                .apply(&[FileEdit::Comment {
+                    start: source.find("```").unwrap(),
+                    byte_end: source.rfind("```").unwrap() + 3,
+                    text: "note".into(),
+                }])
+                .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
     fn keeps_the_indent_when_a_comment_inside_a_list_item_is_replaced() {
         let path = std::env::temp_dir().join(format!(
             "limpid-indent-replace-{}-{:?}.md",
@@ -1308,6 +1472,269 @@ mod tests {
         assert_eq!(list_indent("- [ ] task\n", 6), 2);
         assert_eq!(list_indent("  - [x] task\n", 8), 4);
         assert_eq!(list_indent("short", 99), 0);
+    }
+
+    /// Return the blocks without source ranges and without saved comments.
+    fn structure(blocks: &[Block]) -> Vec<Block> {
+        blocks
+            .iter()
+            .filter(|block| !matches!(block.kind, BlockKind::Annotation { .. }))
+            .cloned()
+            .map(|mut block| {
+                block.src = 0..0;
+                match &mut block.kind {
+                    BlockKind::Quote { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => {
+                        *blocks = structure(blocks);
+                    }
+                    BlockKind::List { items, .. } => {
+                        for item in items {
+                            item.blocks = structure(&item.blocks);
+                        }
+                    }
+                    _ => {}
+                }
+                block
+            })
+            .collect()
+    }
+
+    /// List every block that can have a comment. Each comes with the start of the
+    /// block that the comment should follow: the block itself, or the quote it is in.
+    fn comment_targets(
+        blocks: &[Block],
+        quote: Option<usize>,
+        out: &mut Vec<(Range<usize>, usize)>,
+    ) {
+        for block in blocks {
+            out.push((block.src.clone(), quote.unwrap_or(block.src.start)));
+            match &block.kind {
+                BlockKind::Quote { blocks, .. } => {
+                    comment_targets(blocks, quote.or(Some(block.src.start)), out);
+                }
+                BlockKind::FootnoteDef { blocks, .. } => comment_targets(blocks, quote, out),
+                BlockKind::List { items, .. } => {
+                    for item in items {
+                        comment_targets(&item.blocks, quote, out);
+                        // A list item's focus range runs from its first block to its last.
+                        if let (Some(first), Some(last)) = (item.blocks.first(), item.blocks.last())
+                        {
+                            let after = quote.unwrap_or(last.src.start);
+                            out.push((first.src.start..last.src.end, after));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Return the text of every comment, and the start of the block before it.
+    fn comments_in(blocks: &[Block], out: &mut Vec<(String, usize)>) {
+        for block in blocks {
+            match &block.kind {
+                BlockKind::Annotation { target, text, .. } => {
+                    out.push((text.clone(), target.start));
+                }
+                BlockKind::Quote { blocks, .. } | BlockKind::FootnoteDef { blocks, .. } => {
+                    comments_in(blocks, out);
+                }
+                BlockKind::List { items, .. } => {
+                    for item in items {
+                        comments_in(&item.blocks, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_file(source: &str) -> Doc {
+        doc::parse(source, Mode::File, &Settings::default())
+    }
+
+    fn apply_to(source: &str, edit: FileEdit) -> Result<String, String> {
+        let dir = scratch_dir("placement");
+        let path = dir.join("page.md");
+        fs::write(&path, source).unwrap();
+        let result = FileRevision::open(&path)
+            .unwrap()
+            .apply(&[edit])
+            .map_err(|error| error.to_string());
+        let saved = fs::read_to_string(&path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        result.map(|()| saved)
+    }
+
+    /// Save, edit and delete a comment on the block at `target`. Returns an error
+    /// message if any step goes wrong. `after` is the start of the block that the
+    /// comment should follow.
+    fn round_trip(source: &str, target: &Range<usize>, after: usize) -> Result<(), String> {
+        let before = structure(&parse_file(source).blocks);
+        let user_lines = |text: &str| {
+            text.lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let check = |saved: &str, text: &str| {
+            let doc = parse_file(saved);
+            let mut comments = Vec::new();
+            comments_in(&doc.blocks, &mut comments);
+            if comments != [(text.to_owned(), after)] {
+                return Err(format!("comments {comments:?} in {saved:?}"));
+            }
+            if structure(&doc.blocks) != before {
+                return Err(format!("blocks changed in {saved:?}"));
+            }
+            let sent = from_file_annotations(saved);
+            if !sent.comments.values().map(|c| &c.text).eq([text]) {
+                return Err(format!("sent {:?} from {saved:?}", sent.comments));
+            }
+            Ok(annotation_spans(saved).remove(0))
+        };
+        let first = "first\n\n    indented --> \n\ttabbed";
+        let saved = apply_to(
+            source,
+            FileEdit::Comment {
+                start: target.start,
+                byte_end: target.end,
+                text: first.into(),
+            },
+        )?;
+        let span = check(&saved, first)?;
+        let second = "second\n\nlonger\nnote";
+        let saved = apply_to(
+            &saved,
+            FileEdit::CommentReplace {
+                start: span.start,
+                end: span.end,
+                text: second.into(),
+            },
+        )?;
+        let span = check(&saved, second)?;
+        let deleted = apply_to(
+            &saved,
+            FileEdit::CommentDelete {
+                start: span.start,
+                end: span.end,
+            },
+        )?;
+        if structure(&parse_file(&deleted).blocks) != before {
+            return Err(format!("blocks changed by deleting: {deleted:?}"));
+        }
+        if user_lines(&deleted) != user_lines(source) {
+            return Err(format!("user text changed: {deleted:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn should_keep_the_structure_when_a_comment_on_any_block_is_saved_edited_and_deleted() {
+        let shapes = [
+            // Code marked by indentation.
+            "para\n\n    code\n\n    more\n\nafter\n",
+            "    code\nafter\n",
+            "\tcode\n\nafter\n",
+            "- one\n\n      code\n\n  after\n- two\n",
+            "- one\n\n      code\n- two\n",
+            "-     code\n- two\n",
+            "1. one\n\n       code\n2. two\n",
+            "-\tone\n\n\t\tcode\n-\ttwo\n",
+            "- one\n\n\t\tcode\n- two\n",
+            // Tabs.
+            "-\tone\n\n\t```\n\tx\n\t```\n-\ttwo\n",
+            "- one\n\n\t```\n\tx\n\t```\n- two\n",
+            "- one\n\t- two\n\n\t\t```\n\t\tx\n\t\t```\n\t- three\n- four\n",
+            "- é\n\t- é\n\t\t- é\n1.   é\n\t\t- é\n",
+            "-\tone\n\t-\ttwo\n\n\t\tpara\n\t-\tthree\n-\tfour\n",
+            "-\tone\n\n    ```\n    x\n    ```\n-\ttwo\n",
+            "- one\n\n  \t```\n  \tx\n  \t```\n- two\n",
+            " -\tone\n\n \tpara\n -\ttwo\n",
+            "1.\tone\n\n\t```\n\tx\n\t```\n2.\ttwo\n",
+            "1.\tone\n\t1.\tinner\n\n\t\t```\n\t\tx\n\t\t```\n2.\ttwo\n",
+            // Markers.
+            "9. nine\n10. ten\n\n    ```\n    x\n    ```\n11. eleven\n",
+            "100) one\n\n     ```\n     x\n     ```\n101) two\n",
+            "-   one\n\n    ```\n    x\n    ```\n-   two\n",
+            "+ one\n* two\n\n  para\n",
+            "-\n  one\n- two\n",
+            "-\n  ```\n  x\n  ```\n- two\n",
+            "- ```\n  x\n  ```\n- two\n",
+            "- - one\n  - two\n- three\n",
+            "-\t- one\n\t- two\n- three\n",
+            "1. - one\n\n     para\n   - two\n2. three\n",
+            // Tasks.
+            "- [ ] one\n\n  ```\n  x\n  ```\n- [x] two\n",
+            "-\t[ ] one\n\n\t```\n\tx\n\t```\n-\t[x] two\n",
+            "- [ ] one\n  ===\n- [x] two\n",
+            "- [ ] one\n\t- [X] two\n\n\t\tpara\n",
+            // Several blocks in one item, and lists beside other blocks.
+            "- one\n\n  two\n- three\n",
+            "- one\n  - two\n    - three\n  - four\n- five\n\nafter\n",
+            "- a\n\n  | h |\n  |---|\n  | c |\n- b\n",
+            "- a > b\n- c\n",
+            "# Head\n- one\n- two\n# Next\n",
+            "---\ntitle: x\n---\n\n- one\n\n  para\n",
+            // Quotes.
+            "> a\n>\n>     code\n>\n> b\n\nafter\n",
+            "> -\tone\n>\n> \t```\n> \tx\n> \t```\n> - two\n\nafter\n",
+            "> ```\n> x\n> ```\n> b\nlazy\n\nafter\n",
+            "-\t> ```\n\t> x\n\t> ```\n\t> b\n-\ttwo\n",
+            "- > a\n  >\n  > > deep\n  >\n  > b\n\n  after\n- two\n",
+            // Footnotes.
+            "See[^1].\n\n[^1]: note\n\n    - one\n\n      para\n\n    more\n\nafter\n",
+            // Unclosed fences that end where the list item or quote ends.
+            "> ```\n> x\n\nafter\n",
+        ];
+        let mut failures = Vec::new();
+        for shape in shapes {
+            for source in [
+                shape.to_owned(),
+                shape.replace('\n', "\r\n"),
+                shape.trim_end().to_owned(),
+            ] {
+                let mut targets = Vec::new();
+                comment_targets(&parse_file(&source).blocks, None, &mut targets);
+                assert!(!targets.is_empty(), "{source:?}");
+                for (target, after) in targets {
+                    if let Err(error) = round_trip(&source, &target, after) {
+                        failures.push(format!("{source:?} at {target:?}: {error}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} failed:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn should_put_the_comment_after_the_list_when_a_fence_in_an_item_has_no_end() {
+        let source = "- one\n- ```\n  x\n- three\n\nafter\n";
+        let start = source.find("```").unwrap();
+        round_trip(source, &(start..start + 7), 0).unwrap();
+    }
+
+    #[test]
+    fn should_refuse_the_comment_when_a_fence_has_no_end() {
+        let source = "para\n\n```\nx\n";
+        let error = round_trip(source, &(6..source.len()), 6).unwrap_err();
+        assert!(error.contains("no end"), "{error}");
+    }
+
+    #[test]
+    fn should_send_the_comment_without_its_indent_when_it_is_in_a_list_item() {
+        for source in [
+            "- one\n\n  <!-- limpid comment\n  a\n\n    b\n  -->\n- two\n",
+            "- one\r\n\r\n  <!-- limpid comment\r\n  a\r\n\r\n    b\r\n  -->\r\n- two\r\n",
+        ] {
+            let saved = from_file_annotations(source);
+            let texts: Vec<_> = saved.comments.values().map(|c| c.text.as_str()).collect();
+            assert_eq!(texts, ["a\n\n  b"]);
+        }
     }
 
     #[test]

@@ -66,6 +66,9 @@ pub struct TurnPickerPage {
     /// The working directory the opened pages carry.
     dir: PathBuf,
     open_aside: OpenAside,
+    /// The row of the response already open under the picker. `None` if the page
+    /// shows anything else as well.
+    open_row: Option<usize>,
     outbox: Vec<WindowRequest>,
     closing: bool,
 }
@@ -133,9 +136,29 @@ impl TurnPickerPage {
             title: format!("Responses — {place}"),
             dir,
             open_aside,
+            open_row: None,
             outbox: Vec::new(),
             closing: false,
         }
+    }
+
+    /// Start with `row` selected. Set `open` if the page under the picker shows only
+    /// that response. Picking it then just closes the picker, because opening it
+    /// again could create a second page without the user's comments.
+    pub fn at(mut self, row: usize, open: bool) -> Self {
+        self.picker.jump_to(row);
+        self.open_row = open.then_some(row);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn selected(&self) -> Option<usize> {
+        self.picker.entries.get(self.picker.selected)?.row
+    }
+
+    #[cfg(test)]
+    pub fn row_count(&self) -> usize {
+        self.index.turns.len()
     }
 
     /// A key press, already read from winit.
@@ -150,9 +173,12 @@ impl TurnPickerPage {
         let mut changed = false;
         if let Some(row) = self.picker.take_aside() {
             changed = true;
-            let opened = self
-                .write_page(row)
-                .and_then(|handoff| (self.open_aside)(handoff));
+            let opened = if self.open_row == Some(row) {
+                Err("This response is already open here".to_owned())
+            } else {
+                self.write_page(row)
+                    .and_then(|handoff| (self.open_aside)(handoff))
+            };
             if let Err(error) = opened {
                 self.picker.set_notice(error);
             }
@@ -162,6 +188,7 @@ impl TurnPickerPage {
         };
         match picked {
             Picked::Dismissed => self.closing = true,
+            Picked::Row(row) if self.open_row == Some(row) => self.closing = true,
             Picked::Row(row) => {
                 match self.write_page(row) {
                     Ok(handoff) => self.outbox.push(WindowRequest::Open(handoff)),

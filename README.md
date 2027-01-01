@@ -50,7 +50,8 @@ you have them. You do not need Rust or any other developer tools for this.
 | `c` | write a comment on the block you are on. `Esc` closes the box and keeps what you typed |
 | `:wq` then Enter | save your comments, send them back to Claude and close the window |
 | `q`, or `:q` then Enter | close the window. It refuses while you have unsaved comments; `:q!` closes and discards them |
-| `?` | list every key |
+| `?` | pick another response of the same session |
+| `:help` then Enter | list every key |
 
 The rest of this README covers the other keys and settings.
 
@@ -222,6 +223,14 @@ responses to the same prompt stay separately readable. Tool output, empty
 messages, and `/read` commands do not consume an index. `/read ?` opens a
 picker over every response in the conversation, with a preview.
 
+`?` inside an open response shows the same picker over the page, with that
+response selected and any newer ones listed. `Enter` opens the one you pick in
+the same window (`Ctrl-o` or `F6` goes back), `Ctrl-Enter` in a window of its
+own, and `Esc` or `q` returns to the page as it was. It works for Claude Code,
+pi and Codex pages, and needs the session's transcript on this machine: a page
+from the SSH bridge says that it has none. On any other page `?` says so and
+points to `:help`. The action is `responses` under `[view.keys]`.
+
 ## Answer from the keyboard
 
 A block cursor selects one block at a time: a paragraph, code block, diagram,
@@ -278,11 +287,18 @@ history is shared by every window and kept in
 match like Vim's `nzz`. `v` and `y` select and copy, `Y` (or `:copy`) copies
 the page led by a link to its file, `F` (or `:feedback`, `:fb`) copies the feedback,
 `t` or `F1` toggles the contents rail, `F8` the bar along the top that shows the file's full path (after the title and project, for an agent page), `r` reloads, and `+`, `-` and `0` zoom.
+`Ctrl-y` lists the inline code, links, URLs and file paths of the focused block (or the visual selection) in a small menu: `j` / `k` and `Enter`, a digit or a click yanks one, and `Esc`, `q` or `Ctrl-y` closes it.
 `gf` opens the file a block (or the visual selection) names: Markdown opens as a buffer, anything else runs `[view] open_command`, and several matches show a picker.
 `h` / `l` (or Left / Right) scroll the focused table or code block sideways, or
 the first wide one in view when the focus is elsewhere. With the mouse, a
 sideways trackpad swipe or Shift plus the wheel over a wide block scrolls it;
-the edge that hides text fades. Every key can be remapped under `[view.keys]`.
+the edge that hides text fades. `:help` (or `:h`) lists every key. Every key
+can be remapped under `[view.keys]`; `help` has no key until you give it one
+there.
+
+The key list in the viewer shows the first key of each action. These work too:
+`o` comments like `c`, `Ctrl-z` undoes like `u`, `Ctrl-r` and `Ctrl-Shift-z`
+redo like `U`, and `=` zooms in like `+`. The list zooms with the page.
 
 Copies go to the system clipboard. `yy` copies a block, `yG` copies from the
 cursor to the end, and `yas` / `yis` copy the section with / without its

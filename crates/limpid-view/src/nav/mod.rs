@@ -17,6 +17,7 @@ pub mod path_bar;
 pub mod progress;
 mod prompt;
 pub mod search;
+pub mod special_yank;
 pub mod status;
 pub mod yank;
 
@@ -94,9 +95,13 @@ pub enum Request {
     TogglePathBar,
     /// `gf`: open the files named in this source range.
     GotoFile(Range<usize>),
+    /// `ctrl+y`: list what can be yanked from the blocks at these source ranges.
+    SpecialYank(Vec<Range<usize>>),
     /// `:!cmd`: run `cmd` in the user's shell.
     Shell(String),
     Pick(PickScope),
+    /// `?`: list the other responses in the page's session.
+    Responses,
     /// A buffer command, for the window to carry out.
     Buffer(BufferCommand),
 }
@@ -263,7 +268,7 @@ pub struct Nav {
     /// The window's argument list entry and length, shown as `[2/5]`.
     arg_position: Option<(usize, usize)>,
     operator: Option<Operator>,
-    /// First visible row of the key reference.
+    /// The line at the top of the key list.
     help_scroll: usize,
 }
 
@@ -585,6 +590,11 @@ impl Nav {
         (self.mode == Mode::Help).then(|| (help::rows(&self.keymap), self.help_scroll))
     }
 
+    /// Save the scroll position that the key list was drawn at.
+    pub fn help_painted(&mut self, scroll: usize) {
+        self.help_scroll = scroll;
+    }
+
     /// The footer of the key reference, naming the keys that close it.
     pub fn help_hint(&self) -> String {
         help::hint(&self.keymap.bindings_of(Action::Help))
@@ -644,7 +654,7 @@ impl Nav {
             outlined = covered
                 .iter()
                 .filter(|s| {
-                    s.kind == StopKind::Special
+                    matches!(s.kind, StopKind::Special | StopKind::Note)
                         || (s.kind == StopKind::Question && &s.src == cursor)
                 })
                 .map(|s| (s.kind, s.rect))
@@ -669,6 +679,30 @@ impl Nav {
         Some(stops[low].src.start..stops[high].src.end)
     }
 
+    /// Return the source ranges of the selected blocks, or of the focused block if
+    /// nothing is selected.
+    fn selected_stops(&self, layout: &Layout) -> Vec<Range<usize>> {
+        let stops = collect_stops(layout);
+        let Some(at) = self.cursor.locate(&stops) else {
+            return Vec::new();
+        };
+        let from = self
+            .visual_anchor
+            .as_ref()
+            .and_then(|anchor| stops.iter().position(|stop| &stop.src == anchor))
+            .unwrap_or(at);
+        stops[from.min(at)..=from.max(at)]
+            .iter()
+            .map(|stop| stop.src.clone())
+            .collect()
+    }
+
+    /// Yank `text` and end the visual selection.
+    pub fn yank_piece(&mut self, text: &str, now_ms: u64, io: &mut Io) {
+        self.visual_anchor = None;
+        self.copy(text, &yank::piece_label(text), now_ms, io);
+    }
+
     /// Handle one key press.
     pub fn handle(&mut self, input: &KeyInput, now_ms: u64, env: &mut Env, io: &mut Io) -> Outcome {
         let mut out = Outcome::default();
@@ -676,7 +710,7 @@ impl Nav {
         match self.mode {
             Mode::Page => self.page_key(input, now_ms, env, io, &mut out),
             Mode::Search | Mode::Command => self.line_key(input, now_ms, env, io, &mut out),
-            Mode::Help => self.help_key(input, &mut out),
+            Mode::Help => self.help_key(input, now_ms, &mut out),
         }
         out
     }
@@ -820,11 +854,8 @@ impl Nav {
             Action::SearchPrev => self.search_step(false, now_ms, env),
             Action::CommandOpen => self.open_prompt(Mode::Command),
             Action::ShellOpen => self.open_shell(env),
-            Action::Help => {
-                self.mode = Mode::Help;
-                self.help_scroll = 0;
-                self.keymap.reset();
-            }
+            Action::Responses => out.requests.push(Request::Responses),
+            Action::Help => self.open_help(),
             Action::Visual => {
                 self.visual_anchor = match self.visual_anchor {
                     Some(_) => None,
@@ -834,6 +865,10 @@ impl Nav {
             Action::Yank if self.visual_anchor.is_some() => self.yank_selection(now_ms, env, io),
             Action::Yank => self.operator = Some(Operator::start_with_count(now_ms, count)),
             Action::YankPage => self.copy_page(now_ms, env, io),
+            Action::SpecialYank => {
+                let stops = self.selected_stops(env.layout);
+                out.requests.push(Request::SpecialYank(stops));
+            }
             Action::CopyFeedback => {
                 let result = io.actions.copy_feedback();
                 self.report(result, now_ms, "no feedback to copy");
@@ -941,8 +976,11 @@ impl Nav {
             .cursor
             .stop(env.layout)
             .filter(|stop| stop.kind == StopKind::Special)
-            .and_then(|stop| env.doc.source.get(stop.src))
-            .and_then(command::shell_block);
+            .and_then(|stop| {
+                let text = env.doc.source.get(stop.src.clone())?;
+                let text = yank::outside_container(&env.doc.source, stop.src.start, text);
+                command::shell_block(&text)
+            });
         self.open_prompt(Mode::Command);
         self.line.insert("!");
         if let Some(staged) = staged {
@@ -973,14 +1011,25 @@ impl Nav {
         self.history.stop_browsing();
     }
 
-    fn help_key(&mut self, input: &KeyInput, out: &mut Outcome) {
-        let rows = help::rows(&self.keymap).len();
-        let close = self.keymap.bindings_of(Action::Help);
-        match help::handle(&input.chord, &mut self.help_scroll, rows, &close) {
+    fn open_help(&mut self) {
+        self.mode = Mode::Help;
+        self.help_scroll = 0;
+        self.keymap.reset();
+    }
+
+    fn help_key(&mut self, input: &KeyInput, now_ms: u64, out: &mut Outcome) {
+        match help::handle(
+            &input.chord,
+            &mut self.help_scroll,
+            &mut self.keymap,
+            now_ms,
+        ) {
             help::HelpKey::Ignored => {}
             help::HelpKey::Moved => out.redraw = true,
+            help::HelpKey::Zoom(step) => out.requests.push(Request::Zoom(step)),
             help::HelpKey::Close => {
                 self.mode = Mode::Page;
+                self.keymap.reset();
                 out.redraw = true;
             }
         }
@@ -1127,6 +1176,7 @@ impl Nav {
             Command::Shell(command) => out.requests.push(Request::Shell(command)),
             Command::Open => out.requests.push(Request::Pick(PickScope::All)),
             Command::Recent => out.requests.push(Request::Pick(PickScope::Recent)),
+            Command::Help => self.open_help(),
             Command::Buffer(command) => out.requests.push(Request::Buffer(command)),
             Command::Unknown(name) => self.flash(format!("Not a command: :{name}"), now_ms),
         }
@@ -2065,25 +2115,36 @@ mod tests {
         assert_eq!(world.nav.search_box(), None);
     }
 
+    fn open_help(world: &mut World) {
+        world.press(":");
+        world.typed("help");
+        world.press("enter");
+    }
+
     #[test]
-    fn should_open_and_close_the_key_reference_when_pressing_question_mark_and_escape() {
+    fn should_open_and_close_the_key_reference_when_help_is_run_and_escape_is_pressed() {
         let mut world = World::new("a\n\nb\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         assert_eq!(world.nav.state(), StateName::Help);
+        assert_eq!(world.nav.help_hint(), "Esc to close");
         let (rows, _) = world.nav.help_view().unwrap();
-        assert!(rows.iter().any(|row| row.what == "Toggle this keymap"));
+        assert!(rows.iter().any(|row| row.what == "This list"));
         world.press("escape");
         assert_eq!(world.nav.state(), StateName::Page);
         assert!(world.nav.help_view().is_none());
-        world.press("?");
-        world.press("?");
+    }
+
+    #[test]
+    fn should_ask_for_the_responses_when_question_mark_is_pressed() {
+        let mut world = World::new("a\n\nb\n", 600.0);
+        assert_eq!(world.press("?").requests, vec![Request::Responses]);
         assert_eq!(world.nav.state(), StateName::Page);
     }
 
     #[test]
     fn should_keep_page_keys_out_of_the_page_when_the_key_reference_is_open() {
         let mut world = World::new("a\n\nb\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         let outcome = world.press("j");
         assert_eq!(world.focused(), "a");
         assert!(outcome.requests.is_empty());
@@ -2101,10 +2162,7 @@ mod tests {
         let mut world = World::with_keys("a\n", 600.0, &keys);
         world.press("f3");
         let (rows, _) = world.nav.help_view().unwrap();
-        let row = rows
-            .iter()
-            .find(|row| row.what == "Toggle this keymap")
-            .unwrap();
+        let row = rows.iter().find(|row| row.what == "This list").unwrap();
         assert_eq!(row.keys, "F3");
         assert_eq!(world.nav.help_hint(), "F3 or Esc to close");
         world.press("f3");
@@ -2126,11 +2184,11 @@ mod tests {
     #[test]
     fn should_list_the_path_bar_key_in_the_reference_when_the_help_opens() {
         let mut world = World::new("a\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         let (rows, _) = world.nav.help_view().unwrap();
         let row = rows
             .iter()
-            .find(|row| row.what == "Toggle the file path bar")
+            .find(|row| row.what == "Path bar")
             .expect("a row for the path bar");
         assert_eq!(row.keys, "F8");
     }
@@ -2835,6 +2893,97 @@ mod tests {
         assert_eq!(world.clipboard.copied, vec!["two\n\nthree\n\nfour\n"]);
         assert_eq!(world.nav.state(), StateName::Page);
         assert_eq!(world.message(), "Yanked 3 blocks");
+    }
+
+    const NESTED_CODE: &str = "1. Sign in and open the tab.\n2. Edit each record and set it to:\n\n   ```\n   74.207.245.208\n   ```\n\n   Expect a host of `@`.\n3. Save each one.\n";
+
+    #[test]
+    fn should_step_through_code_in_an_item_when_pressing_j_and_k() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        let mut seen = Vec::new();
+        for key in ["j", "j", "j", "k", "k", "k"] {
+            world.press(key);
+            let kind = world.nav.bands(&world.layout).focus_kind;
+            let first = world.focused().lines().next().unwrap().to_owned();
+            seen.push((first, kind));
+        }
+        let item = ("Edit each record and set it to:".to_owned(), StopKind::Text);
+        let code = ("```".to_owned(), StopKind::Special);
+        assert_eq!(
+            seen,
+            [
+                item.clone(),
+                code.clone(),
+                ("Save each one.".to_owned(), StopKind::Text),
+                code,
+                item,
+                ("Sign in and open the tab.".to_owned(), StopKind::Text),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_pass_an_item_that_is_only_code_when_pressing_j() {
+        let mut world = World::new("- a\n- ```\n  x\n  ```\n- b\n", 600.0);
+        world.keys(&["j", "j"]);
+        assert_eq!(world.focused(), "b");
+    }
+
+    #[test]
+    fn should_yank_the_item_or_only_its_code_when_code_is_nested() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        world.keys(&["j", "y", "y", "j", "y", "y"]);
+        let item = "Edit each record and set it to:\n\n   ```\n   74.207.245.208\n   ```\n\n   Expect a host of `@`.\n";
+        assert_eq!(world.clipboard.copied, [item, "74.207.245.208\n"]);
+        assert_eq!(world.message(), "Yanked code");
+    }
+
+    #[test]
+    fn should_yank_clean_code_when_it_is_deeply_nested_or_quoted() {
+        for (source, moves) in [
+            (
+                "- a\n  - b\n    - c\n\n      ```\n      x\n        y\n      ```\n",
+                3,
+            ),
+            ("> a\n>\n> ```\n> x\n>   y\n> ```\n>\n> b\n", 1),
+            ("10. ```\n    x\n      y\n    ```\n", 0),
+        ] {
+            let mut world = World::new(source, 600.0);
+            for _ in 0..moves {
+                world.press("j");
+            }
+            world.keys(&["y", "y"]);
+            assert_eq!(world.clipboard.copied, ["x\n  y\n"], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn should_select_across_the_item_when_visual_mode_covers_nested_code() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        world.keys(&["j", "v", "j", "j"]);
+        assert_eq!(world.nav.bands(&world.layout).outlined.len(), 1);
+        world.press("y");
+        let copied = &world.clipboard.copied[0];
+        assert!(copied.starts_with("Edit each"), "{copied}");
+        assert!(
+            copied.contains("   ```\n   74.207.245.208\n   ```\n"),
+            "{copied}"
+        );
+        assert!(copied.ends_with("Save each one.\n"), "{copied}");
+    }
+
+    #[test]
+    fn should_focus_nested_code_when_a_search_match_is_in_it() {
+        for (query, expected) in [
+            ("74.207", "```"),
+            ("Expect", "Edit each record and set it to:"),
+        ] {
+            let mut world = World::new(NESTED_CODE, 600.0);
+            world.press("/");
+            world.typed(query);
+            world.press("enter");
+            assert_eq!(world.focused().lines().next(), Some(expected));
+        }
     }
 
     #[test]

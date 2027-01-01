@@ -59,6 +59,8 @@ pub enum Action {
     Visual,
     Yank,
     YankPage,
+    /// List the code, URLs and paths in the focused block so you can yank one.
+    SpecialYank,
     CopyFeedback,
     ZoomIn,
     ZoomOut,
@@ -70,6 +72,8 @@ pub enum Action {
     /// Back and forward through the jumplist (vim's `ctrl+o`, `ctrl+i`).
     JumpBack,
     JumpForward,
+    /// List the other responses in the page's session.
+    Responses,
     Help,
     Clear,
     /// A digit on a focused question. Not remappable: digits are counts
@@ -77,7 +81,8 @@ pub enum Action {
     PickOption(u8),
 }
 
-/// Every action a user can bind, with its config name and default keys.
+/// Every action a user can bind, with its config name and default keys. An empty
+/// default means the action has no key.
 const TABLE: &[(Action, &str, &str)] = &[
     (Action::NextBlock, "next_block", "j, down"),
     (Action::PrevBlock, "prev_block", "k, up"),
@@ -118,6 +123,7 @@ const TABLE: &[(Action, &str, &str)] = &[
     (Action::Visual, "visual", "v"),
     (Action::Yank, "yank", "y"),
     (Action::YankPage, "yank_page", "shift+y"),
+    (Action::SpecialYank, "special_yank", "ctrl+y"),
     (Action::CopyFeedback, "copy_feedback", "shift+f"),
     (Action::ZoomIn, "zoom_in", "+, ="),
     (Action::ZoomOut, "zoom_out", "-"),
@@ -132,7 +138,9 @@ const TABLE: &[(Action, &str, &str)] = &[
     // `tab` is a key of its own here, not ctrl+i, and stays unbound.
     (Action::JumpBack, "jump_back", "ctrl+o"),
     (Action::JumpForward, "jump_forward", "ctrl+i"),
-    (Action::Help, "help", "?"),
+    (Action::Responses, "responses", "?"),
+    // No default key. `:help` opens it.
+    (Action::Help, "help", ""),
     (Action::Clear, "clear", "escape"),
 ];
 
@@ -460,12 +468,19 @@ impl Keymap {
         }
         let mut bindings: Vec<(Sequence, Action)> = Vec::new();
         for (action, name, default) in Action::all() {
-            let text = overrides.get(name).map_or(default, String::as_str);
+            let text = match overrides.get(name) {
+                Some(text) => text.as_str(),
+                None if default.is_empty() => continue,
+                None => default,
+            };
             for sequence in parse_alternatives(text)
                 .map_err(|error| format!("[view.keys] {name} = \"{text}\": {error}"))?
             {
                 bindings.push((sequence, action));
             }
+        }
+        if !overrides.contains_key(Action::Responses.name()) {
+            yield_responses_key(&mut bindings);
         }
         check_conflicts(&bindings)?;
         Ok(Keymap {
@@ -608,6 +623,21 @@ fn parse_alternatives(text: &str) -> Result<Vec<Sequence>, String> {
     Ok(sequences)
 }
 
+/// `?` used to open help, so a config may already bind it to another action. If
+/// so, drop it from the response list and let that action keep it.
+fn yield_responses_key(bindings: &mut Vec<(Sequence, Action)>) {
+    let (default, others): (Vec<_>, Vec<_>) = std::mem::take(bindings)
+        .into_iter()
+        .partition(|(_, action)| *action == Action::Responses);
+    let free = default.into_iter().filter(|(key, _)| {
+        !others
+            .iter()
+            .any(|(other, _)| other.starts_with(key) || key.starts_with(other))
+    });
+    bindings.extend(free);
+    bindings.extend(others);
+}
+
 fn check_conflicts(bindings: &[(Sequence, Action)]) -> Result<(), String> {
     for (index, (sequence, action)) in bindings.iter().enumerate() {
         for (other, other_action) in &bindings[index + 1..] {
@@ -678,6 +708,46 @@ mod tests {
                 count: None
             }
         );
+    }
+
+    fn with_keys(keys: &[(&str, &str)]) -> Result<Keymap, String> {
+        Keymap::new(
+            &keys
+                .iter()
+                .map(|(name, key)| ((*name).to_owned(), (*key).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn should_open_the_responses_on_question_mark_and_leave_help_unbound_when_defaults_are_used() {
+        let mut map = map();
+        assert_eq!(press(&mut map, "?", 0), action(Action::Responses));
+        assert!(map.bindings_of(Action::Help).is_empty());
+    }
+
+    #[test]
+    fn should_keep_a_configured_key_when_it_is_the_one_responses_defaults_to() {
+        let mut map = with_keys(&[("help", "?")]).unwrap();
+        assert_eq!(press(&mut map, "?", 0), action(Action::Help));
+        assert!(map.bindings_of(Action::Responses).is_empty());
+        let mut map = with_keys(&[("help", "f3"), ("search_prev", "? n")]).unwrap();
+        assert_eq!(press(&mut map, "f3", 0), action(Action::Help));
+        assert_eq!(press(&mut map, "?", 1), Resolved::Pending);
+        assert_eq!(press(&mut map, "n", 2), action(Action::SearchPrev));
+    }
+
+    #[test]
+    fn should_bind_both_when_help_and_responses_are_remapped() {
+        let mut map = with_keys(&[("help", "?"), ("responses", "f4")]).unwrap();
+        assert_eq!(press(&mut map, "?", 0), action(Action::Help));
+        assert_eq!(press(&mut map, "f4", 1), action(Action::Responses));
+    }
+
+    #[test]
+    fn should_refuse_the_config_when_it_gives_responses_a_taken_key() {
+        let error = with_keys(&[("help", "?"), ("responses", "?")]).unwrap_err();
+        assert!(error.contains("bound to both"), "{error}");
     }
 
     fn map() -> Keymap {
@@ -1104,7 +1174,8 @@ mod tests {
         for (action, name, default) in Action::all() {
             assert_eq!(Action::from_name(name), Some(action));
             assert_eq!(action.name(), name);
-            assert!(parse_alternatives(default).is_ok(), "{name}: {default}");
+            let parsed = default.is_empty() || parse_alternatives(default).is_ok();
+            assert!(parsed, "{name}: {default}");
         }
     }
 

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Build the viewer from this worktree and open FILE in a preview window. This
+# closes the previous preview. It does not touch your installed viewer.
+#
+#   scripts/restyle-preview FILE.md
+#   scripts/restyle-preview --stop
+#
+# You do not need this for changes to [style] or [view] in config.toml. Open
+# windows pick those up by themselves.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+preview="$root/target/preview"
+viewer="$preview/limpid-view"
+
+# Print the preview's process id if it is still running. Checks the program
+# too, in case another process now has that id.
+running() {
+  local pid
+  pid="$(cat "$preview/pid" 2>/dev/null)" || return 0
+  [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$viewer" ] || return 0
+  echo "$pid"
+}
+
+# SIGTERM makes the viewer save its page and exit. If it cannot save, it stays
+# open.
+stop() {
+  local pid deadline=$((SECONDS + 10))
+  pid="$(running)"
+  [ -n "$pid" ] || return 0
+  kill -TERM "$pid"
+  while [ -n "$(running)" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "restyle-preview: the preview did not close; look at its message" >&2
+      return 1
+    fi
+    sleep 0.05
+  done
+}
+
+if [ "${1:-}" = "--stop" ]; then
+  stop
+  exit
+fi
+if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+  sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+fi
+page="$(realpath "$1")"
+cd "$root"
+
+# Commodore runs a command of unknown size on its own, which means a long wait.
+# These sizes avoid that.
+commodore run --intent "preview a restyle" --mem 2G --disk 1G --time 30s \
+  --needs "os=linux,arch=$(uname -m)" --out target/debug/limpid-view -- \
+  cargo build -p limpid-view --bin limpid-view
+
+mkdir -p "$preview"
+cp "$root/.commodore/out/latest/target/debug/limpid-view" "$viewer.new"
+stop
+mv -f "$viewer.new" "$viewer"
+# Commodore tasks cannot open windows, so start the preview directly. setsid
+# may fork, so the new process writes its own id to the file.
+setsid bash -c 'echo $$ >|"$1"; exec "$2" --separate "$3"' _ \
+  "$preview/pid" "$viewer" "$page" </dev/null >|"$preview/log" 2>&1 &
+sleep 1
+if [ -z "$(running)" ]; then
+  echo "restyle-preview: the preview exited:" >&2
+  cat "$preview/log" >&2
+  exit 1
+fi
+echo "Previewing $page"

@@ -60,7 +60,8 @@ impl DocPage {
                 | PointerEvent::HWheel { .. }
                 | PointerEvent::HScroll { .. }
         );
-        over_bar && self.menu.is_none() && (pressed || scrolled)
+        let menu_open = self.menu.is_some() || self.special_yank.is_some();
+        over_bar && !menu_open && (pressed || scrolled)
     }
 }
 

@@ -9,7 +9,7 @@ use crate::{
         keys::translate_key,
         paint::{EDITOR_FONT_SIZE, GRID_LINE_HEIGHT, grid_size_for, paint_grid},
     },
-    layout::field::box_inner,
+    layout::field::{BOX_PAD_X, BOX_PAD_Y, box_inner},
     paint::{Canvas, Rect},
     text::{Fonts, TextBlock, TextStyle},
     theme::Theme,
@@ -433,7 +433,15 @@ fn paint_frame(canvas: &mut Canvas, theme: &Theme, scale: f32, outer: Rect) {
         return;
     };
     let inset = Rect::new(room, room, outer.w, outer.h);
-    let Some(path) = rounded_path(inset, BOX_RADIUS * scale) else {
+    // A stroke is drawn half on each side of its path. Move the path in so that the
+    // whole border stays inside `outer`.
+    let ring = Rect::new(
+        room + border,
+        room + border,
+        (outer.w - 2.0 * border).max(0.0),
+        (outer.h - 2.0 * border).max(0.0),
+    );
+    let Some(path) = rounded_path(ring, BOX_RADIUS * scale - border) else {
         return;
     };
     let mut paint = tiny_skia::Paint {
@@ -500,18 +508,20 @@ fn paint_footer(
     let size = (CMDLINE_FONT_SIZE * theme.font_size / 17.0 * scale)
         .round()
         .max(8.0);
-    let pad = 14.0 * scale;
+    let pad = BOX_PAD_X * scale;
     let border = scale.round().max(1.0);
+    // The border is two units wide. Keep the footer inside it.
+    let ring = 2.0 * border;
     let inner = box_inner(outer, scale);
     let row = (scaled_theme(theme, scale).font_size * GRID_LINE_HEIGHT)
         .round()
         .max(1.0);
-    let top = (inner.bottom() - row).max(outer.y + border);
+    let top = (inner.bottom() - row).max(outer.y + ring);
     let strip = Rect::new(
-        outer.x + border,
+        outer.x + ring,
         top,
-        (outer.w - 2.0 * border).max(0.0),
-        (outer.bottom() - border - top).max(0.0),
+        (outer.w - 2.0 * ring).max(0.0),
+        (outer.bottom() - ring - top).max(0.0),
     );
     canvas.fill_rect(strip, theme.surface);
     canvas.fill_rect(Rect::new(strip.x, strip.y, strip.w, border), theme.rule);
@@ -588,7 +598,7 @@ pub fn box_height(rows: u16, theme: &Theme, scale: f32) -> f32 {
     let row = (scaled_theme(theme, scale).font_size * GRID_LINE_HEIGHT)
         .round()
         .max(1.0);
-    let frame = 2.0 * (12.0 * scale + scale.round().max(1.0));
+    let frame = 2.0 * (BOX_PAD_Y * scale + scale.round().max(1.0));
     f32::from(rows.max(1)) * row + frame
 }
 
@@ -740,6 +750,27 @@ mod tests {
         // The very corner lies outside a radius of 10, so only the shadow touches it.
         assert_ne!(canvas.pixel(20, 20), Some(theme.surface.to_pixel()));
         assert_ne!(canvas.pixel(20, 20), Some(theme.teal.to_pixel()));
+    }
+
+    #[test]
+    fn should_keep_the_ring_inside_the_box_when_painting_the_frame() {
+        let theme = Theme::dark();
+        let teal = Some(theme.teal.to_pixel());
+        for (scale, ring) in [(1.0, 2), (2.0, 4)] {
+            let mut pixels = scene(200, 120);
+            let mut canvas = Canvas::new(&mut pixels, 200, 120);
+            paint_frame(
+                &mut canvas,
+                &theme,
+                scale,
+                Rect::new(20.0, 20.0, 160.0, 80.0),
+            );
+            for (outside, first, last) in [(19, 20, 19 + ring), (180, 179, 180 - ring)] {
+                assert_ne!(canvas.pixel(outside, 60), teal, "scale {scale}");
+                assert_eq!(canvas.pixel(first, 60), teal, "scale {scale}");
+                assert_eq!(canvas.pixel(last, 60), teal, "scale {scale}");
+            }
+        }
     }
 
     #[test]

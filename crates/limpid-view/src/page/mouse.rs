@@ -561,6 +561,11 @@ impl DocPage {
         }
     }
 
+    /// Return the last pointer position, in the document area's coordinates.
+    pub(super) fn mouse_position(&self) -> Option<(f32, f32)> {
+        self.mouse.position
+    }
+
     pub(super) fn pointer_source(&self) -> Option<Range<usize>> {
         let (x, y) = self.mouse.position?;
         self.block_at_pointer(x, y)
@@ -595,6 +600,9 @@ impl DocPage {
         self.input_mode = InputMode::Mouse;
         if let PointerEvent::Moved { x, y } = event {
             self.mouse.position = Some((x, y));
+        }
+        if self.special_yank.is_some() {
+            return self.special_yank_pointer(event) || switched;
         }
         if self.menu.is_some() {
             match event {
@@ -981,6 +989,25 @@ mod tests {
     }
 
     #[test]
+    fn should_focus_code_in_a_list_item_when_it_is_clicked() {
+        let mut page = page("- one\n\n  ```\n  code\n  ```\n- two\n");
+        let (at, x, y) = {
+            let layout = page.layout.as_ref().unwrap();
+            let code = &cursor::collect_stops(layout)[1];
+            assert_eq!(code.kind, cursor::StopKind::Special);
+            let rect = code.rect;
+            (
+                code.src.clone(),
+                layout.column_x + rect.x + 5.0,
+                rect.y + rect.h / 2.0,
+            )
+        };
+        let y = y - page.scroll;
+        click(&mut page, (x, y), 10);
+        assert_eq!(page.nav.cursor().src, Some(at));
+    }
+
+    #[test]
     fn drags_select_ranges_in_both_directions_and_keyboard_y_copies_them() {
         for (from, to) in [(0, 2), (2, 0)] {
             let mut page = page("one\n\ntwo\n\nthree\n\nfour\n");
@@ -1147,10 +1174,12 @@ mod tests {
 
     #[test]
     fn prompts_and_help_keep_mouse_actions_out_of_the_document() {
-        for prompt in [":", "?", "/"] {
+        for prompt in [&[":"][..], &[":", "h", "enter"], &["/"]] {
             let mut page = page("one\n\ntwo\n");
             let second = point(&page, 1);
-            press(&mut page, prompt);
+            for key in prompt {
+                press(&mut page, key);
+            }
             let state = page.nav.state();
             click(&mut page, second, 0);
             click(&mut page, second, 100);

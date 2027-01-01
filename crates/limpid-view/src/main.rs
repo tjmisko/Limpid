@@ -273,6 +273,33 @@ impl Closer for WindowCloser {
     }
 }
 
+/// Reads `config.toml` again for each new page. If the file does not load, it
+/// returns the last settings that did.
+struct LiveSettings {
+    file: Option<PathBuf>,
+    last: RefCell<Settings>,
+}
+
+impl LiveSettings {
+    fn new(settings: Settings) -> Self {
+        let dir = limpid_view::paths::paths().config_dir();
+        Self {
+            file: dir.map(|dir| dir.join("config.toml")),
+            last: RefCell::new(settings),
+        }
+    }
+
+    fn now(&self) -> Settings {
+        if let Some(file) = &self.file {
+            match Settings::load(file) {
+                Ok(settings) => *self.last.borrow_mut() = settings,
+                Err(error) => eprintln!("limpid-view: {}: {error}", file.display()),
+            }
+        }
+        self.last.borrow().clone()
+    }
+}
+
 fn run_windows(
     args: Args,
     settings: Settings,
@@ -302,13 +329,16 @@ fn run_windows(
         signal_proxy.send_event(UserEvent::Terminate).is_ok()
     })
     .map_err(|error| error.to_string())?;
-    let settings_for_empty = settings.clone();
+    let events = settings.events.clone();
+    let live = Rc::new(LiveSettings::new(settings));
+    let page_live = live.clone();
     let empty_fonts = fonts.clone();
     // Each active window gets its own editor; idle processes are reused.
     let editor_host = EditorHost::shared_default();
     let factory_proxy = proxy.clone();
     let factory: PageFactory = Box::new(move |request: &Handoff| {
         let mode = mode_for(request);
+        let settings = page_live.now();
         // The worker parses; it wakes the loop when the document is ready.
         let wake_proxy = factory_proxy.clone();
         let waker: Waker = Arc::new(move || {
@@ -327,7 +357,10 @@ fn run_windows(
         let page = with_starting_zoom(page, &settings, request, mode)
             .with_feedback(feedback)
             .with_closer(Box::new(WindowCloser::new(factory_proxy.clone())));
-        let watched = WatchedPage::new(page, request.path.clone(), &settings);
+        let mut watched = WatchedPage::new(page, request.path.clone(), &settings);
+        if let Some(file) = &page_live.file {
+            watched = watched.with_config(file.clone());
+        }
         if let Err(error) = record_recent(request) {
             eprintln!("limpid-view: could not record recent file: {error}");
         }
@@ -371,15 +404,15 @@ fn run_windows(
         }
     }
 
-    let picker_theme = theme_for(&settings_for_empty, args.scheme);
-    let turn_theme = picker_theme.clone();
+    let scheme = args.scheme;
+    let turn_live = live.clone();
     let turn_fonts = empty_fonts.clone();
     let turn_proxy = proxy.clone();
     let turn_picker: TurnPickerFactory = Box::new(move |dir: &Path, index_path: PathBuf| {
         let index = limpid_core::turn_index::TurnIndex::load(&index_path)
             .map_err(|error| error.to_string())?;
         let setup = TurnPickerSetup {
-            theme: turn_theme.clone(),
+            theme: theme_for(&turn_live.now(), scheme),
             fonts: turn_fonts.clone(),
             paths: limpid_view::paths::paths(),
             now: unix_now(),
@@ -407,7 +440,7 @@ fn run_windows(
         let page = EmptyPage::new(
             scope,
             dir.to_path_buf(),
-            picker_theme.clone(),
+            theme_for(&live.now(), scheme),
             empty_fonts.clone(),
         );
         Box::new(page) as Box<dyn Page>
@@ -415,7 +448,7 @@ fn run_windows(
     let mut app = App::new(factory, config, args.separate)
         .with_empty_page(empty)
         .with_turn_picker(turn_picker);
-    let emitter = limpid_view::events::Emitter::from_settings(&settings_for_empty.events);
+    let emitter = limpid_view::events::Emitter::from_settings(&events);
     app = app.with_events(emitter);
     let result = event_loop
         .run_app(&mut app)

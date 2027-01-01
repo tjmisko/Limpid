@@ -27,8 +27,6 @@ pub struct Cx<'a> {
     pub viewport_css_width: f32,
     /// Width of the reading column, device pixels.
     pub column_width: f32,
-    /// See [`Geometry::gutter`](super::Geometry::gutter).
-    pub gutter: f32,
 }
 
 impl Cx<'_> {
@@ -118,13 +116,18 @@ pub fn margins(kind: &BlockKind, flow: Flow) -> (f32, f32) {
     }
 }
 
-fn is_comment(kind: &BlockKind) -> bool {
+/// Whether a block can take the focus when it is inside a list item, quote or
+/// footnote. Text cannot: the focus goes to the item or quote around it.
+pub fn stops_when_nested(kind: &BlockKind) -> bool {
     matches!(
         kind,
-        BlockKind::Annotation {
-            kind: AnnotationKind::Comment,
-            ..
-        }
+        BlockKind::Code { .. }
+            | BlockKind::Mermaid { .. }
+            | BlockKind::Table { .. }
+            | BlockKind::Annotation {
+                kind: AnnotationKind::Comment,
+                ..
+            }
     )
 }
 
@@ -171,8 +174,7 @@ pub fn stack(cx: &mut Cx, blocks: &[Block], y: f32, flow: Flow) -> (Vec<LaidBloc
 }
 
 pub fn lay_block(cx: &mut Cx, block: &Block, index: usize, y: f32, flow: Flow) -> LaidBlock {
-    // A comment inside a list item is a stop of its own.
-    let stop = (flow.top_level || is_comment(&block.kind)) && is_stop(&block.kind);
+    let stop = is_stop(&block.kind) && (flow.top_level || stops_when_nested(&block.kind));
     let make = |content: Content, height: f32| LaidBlock {
         index,
         src: block.src.clone(),

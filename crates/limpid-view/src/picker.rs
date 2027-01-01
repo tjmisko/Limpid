@@ -1217,7 +1217,12 @@ impl PickerPage {
                 }
                 return false;
             }
-            Typed::Write | Typed::Export | Typed::Copy | Typed::Feedback | Typed::Shell(_) => {
+            Typed::Write
+            | Typed::Export
+            | Typed::Copy
+            | Typed::Feedback
+            | Typed::Help
+            | Typed::Shell(_) => {
                 self.notice = Some("Not available in the picker".into());
             }
             // Only the picker knows `:unsent`, so it arrives unparsed.

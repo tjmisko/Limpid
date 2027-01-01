@@ -13,13 +13,12 @@ use std::ops::Range;
 /// Distance kept between a revealed stop and the window edge, CSS px.
 pub const REVEAL_MARGIN: f32 = 12.0;
 pub const ALIGN_MARGIN: f32 = 8.0;
-/// How far the focus band reaches past the text column, CSS px.
-pub const BLEED_INSET: f32 = 10.0;
+/// How far the focus band extends past each side of the text column, in CSS px.
+pub const BAND_REACH: f32 = 10.0;
 
-/// How far the band and callouts reach past each side of the text column:
-/// to `BLEED_INSET` inside the page edge.
+/// Return [`BAND_REACH`] in device pixels, or `gutter` if that is smaller.
 pub fn band_reach(gutter: f32, scale: f32) -> f32 {
-    (gutter - BLEED_INSET * scale).max(0.0)
+    (BAND_REACH * scale).min(gutter)
 }
 /// Space kept above a heading when a section jump puts it at the top, CSS px.
 const HEADING_SCROLL_MARGIN: f32 = 24.0;
@@ -136,6 +135,8 @@ pub enum StopKind {
     Heading,
     /// Code, a diagram or a table: an outline, no band.
     Special,
+    /// A saved comment. It gets an outline, like [`StopKind::Special`].
+    Note,
     /// A question: a teal outline around its box.
     Question,
 }
@@ -148,6 +149,9 @@ impl StopKind {
             Content::Pending(pending) => match pending.kind {
                 PendingKind::Field => Self::Question,
                 PendingKind::Table | PendingKind::Mermaid => Self::Special,
+                // The editor box also has this kind, but it has no parts and draws its own
+                // border.
+                PendingKind::Annotation if !pending.parts.is_empty() => Self::Note,
                 _ => Self::Text,
             },
             _ => Self::Text,
@@ -556,10 +560,10 @@ pub fn paint_outline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::lay_out;
+    use crate::layout::{field::box_text, lay_out};
     use crate::theme::Theme;
     use limpid_core::{
-        doc::{Mode, parse},
+        doc::{BlockKind, Mode, parse},
         settings::Settings,
     };
 
@@ -1091,24 +1095,15 @@ mod tests {
     }
 
     #[test]
-    fn should_reach_past_the_text_to_the_inset_page_edge_when_painting_the_band() {
+    fn should_reach_ten_pixels_past_the_text_when_painting_the_band() {
         let fixture = Fixture::new("para\n", 300.0);
         let layout = &fixture.layout;
         let rect = layout.blocks[0].rect;
         let band = band_rect(layout, rect, 10.0);
-        let page_x = layout.column_x - layout.gutter;
-        assert!(layout.gutter > BLEED_INSET, "{}", layout.gutter);
-        assert_eq!(band.x, page_x + BLEED_INSET);
-        assert!(band.x < layout.column_x, "the band starts left of the text");
-        assert!(
-            band.right() > layout.column_x + layout.column_width,
-            "and ends right of it"
-        );
-        assert!(
-            (band.right() - (page_x + layout.column_width + 2.0 * layout.gutter - BLEED_INSET))
-                .abs()
-                < 0.01
-        );
+        assert!(layout.gutter > BAND_REACH, "{}", layout.gutter);
+        assert_eq!(band.x, layout.column_x - BAND_REACH);
+        let right = layout.column_x + layout.column_width + BAND_REACH;
+        assert!((band.right() - right).abs() < 0.01);
         assert_eq!(band.y, rect.y - 10.0);
         assert_eq!(band.h, rect.h);
     }
@@ -1119,6 +1114,26 @@ mod tests {
             .iter()
             .map(|stop| stop.kind)
             .collect()
+    }
+
+    #[test]
+    fn should_keep_the_band_on_the_page_when_the_gutter_is_narrow() {
+        assert_eq!(band_reach(60.0, 2.0), 20.0);
+        assert_eq!(band_reach(4.0, 2.0), 4.0);
+        assert_eq!(band_reach(0.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn should_outline_a_comment_but_not_the_open_editor_when_collecting() {
+        let comment = |body: &str| kinds(&format!("para\n\n<!-- limpid comment\n{body}\n-->\n"));
+        assert_eq!(comment("Note"), [StopKind::Text, StopKind::Note]);
+        let mut fixture = Fixture::new("para\n\n<!-- limpid comment\nNote\n-->\n", 400.0);
+        let BlockKind::Annotation { text, .. } = &mut fixture.doc.blocks[1].kind else {
+            panic!("the comment follows the paragraph");
+        };
+        *text = box_text(3);
+        let layout = lay_out(&fixture.doc, 900.0, &Theme::dark(), 1.0, &mut Fonts::new());
+        assert_eq!(StopKind::of(&layout.blocks[1]), StopKind::Text);
     }
 
     #[test]

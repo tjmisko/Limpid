@@ -175,7 +175,7 @@ pub fn extract(doc: &Doc, range: Range<usize>) -> Vec<FileRef> {
     out
 }
 
-fn overlaps(src: &Range<usize>, range: &Range<usize>) -> bool {
+pub(crate) fn overlaps(src: &Range<usize>, range: &Range<usize>) -> bool {
     let end = range.end.max(range.start + 1);
     src.start < end && range.start < src.end
 }
@@ -281,9 +281,16 @@ fn flush_prose(text: &mut String, at: usize, out: &mut Vec<FileRef>) {
     text.clear();
 }
 
+/// Whether `c` separates words in a code block.
+pub(crate) fn is_code_separator(c: char) -> bool {
+    c.is_whitespace() || "\"'`()[]<>{},;=".contains(c)
+}
+
 fn scan_code(text: &str, at: usize, out: &mut Vec<FileRef>) {
-    let separator = |c: char| c.is_whitespace() || "\"'`()[]<>{},;=".contains(c);
-    for token in text.split(separator).filter(|token| !token.is_empty()) {
+    for token in text
+        .split(is_code_separator)
+        .filter(|token| !token.is_empty())
+    {
         out.extend(candidate(token, Tier::CodeBlock, at));
     }
 }
@@ -478,7 +485,8 @@ fn prose_shaped(path: &str, windows: bool) -> bool {
         || (path.contains(|c| is_separator(c, windows)) && has_extension(path, windows))
 }
 
-fn candidate(raw: &str, tier: Tier, at: usize) -> Option<FileRef> {
+/// Return the path in `raw` if it looks like one under the rules for `tier`.
+pub(crate) fn candidate(raw: &str, tier: Tier, at: usize) -> Option<FileRef> {
     candidate_in(raw, tier, at, WINDOWS)
 }
 

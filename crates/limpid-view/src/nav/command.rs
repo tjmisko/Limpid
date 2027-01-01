@@ -38,6 +38,8 @@ pub enum Command {
     Shell(String),
     Open,
     Recent,
+    /// Show the key list.
+    Help,
     /// A command about the window's buffers, handled by the window.
     Buffer(BufferCommand),
     /// An empty line.
@@ -162,6 +164,7 @@ const COMMANDS: &[(&[&str], &[&str])] = &[
     (&["feedback"], &["fb"]),
     (&["open"], &[]),
     (&["recent"], &[]),
+    (&["help"], &["h"]),
     (&["edit"], &["e"]),
     (&["buffer"], &["b"]),
     (&["bnext"], &["bn"]),
@@ -260,6 +263,7 @@ fn parse_named(name: &str) -> Option<Command> {
         ("feedback", _) => Command::Feedback,
         ("open", _) => Command::Open,
         ("recent", _) => Command::Recent,
+        ("help", _) => Command::Help,
         ("bnext", _) => target(BufferTarget::Next),
         ("bprevious", _) => target(BufferTarget::Previous),
         ("bfirst", _) => target(BufferTarget::First),
@@ -347,7 +351,7 @@ pub fn path_argument(line: &str) -> Option<(PathKind, String)> {
 
 /// What the prompt shows while it is empty.
 pub const COMMAND_PLACEHOLDER: &str =
-    "q    w    wq    wa    e    ls    b N    b#    bd    open    recent    cd    q!    qa    !cmd";
+    "q    w    wq    wa    e    ls    b N    b#    bd    open    recent    cd    q!    qa    !cmd    help";
 
 /// The text being typed on a prompt line, with a cursor that moves by
 /// character and word as in a shell (readline keys).
@@ -711,6 +715,14 @@ pub fn paint_bar_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_parse_help_when_it_is_typed_in_full_or_as_h() {
+        for line in ["help", "h", ":h"] {
+            assert_eq!(parse(line), Command::Help, "{line}");
+        }
+        assert_eq!(parse("h!"), Command::Unknown("h!".into()));
+    }
 
     #[test]
     fn should_parse_cd_with_and_without_a_directory() {

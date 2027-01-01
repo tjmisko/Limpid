@@ -1,5 +1,6 @@
-//! Keeps an open page current: reloads it when its file changes and starts
-//! the math helper for blocks that are not cached yet.
+//! Keeps an open page up to date. Reloads it when its file changes, restyles it
+//! when the config changes, and starts the math helper for blocks that are not
+//! cached yet.
 //!
 //! [`WatchedPage`] wraps a [`DocPage`] and is what the windows show. All of
 //! its work happens in [`Page::tick`], which the event loop calls while the
@@ -90,6 +91,8 @@ pub struct WatchedPage {
     page: DocPage,
     file: PathBuf,
     watcher: Watcher,
+    /// Watches `config.toml` for style changes.
+    config: Option<Watcher>,
     settings: Settings,
     helpers: Helpers,
     attempted: HashSet<String>,
@@ -112,6 +115,7 @@ impl WatchedPage {
             page,
             watcher: Watcher::new(file.clone(), interval),
             file,
+            config: None,
             settings: settings.clone(),
             helpers: Helpers::default(),
             attempted: HashSet::new(),
@@ -121,6 +125,12 @@ impl WatchedPage {
             locate: Box::new(helpers::locate_installed),
             cached: Box::new(helpers::is_cached),
         }
+    }
+
+    /// Restyle the page whenever the config file at `path` changes.
+    pub fn with_config(mut self, path: PathBuf) -> Self {
+        self.config = Some(Watcher::new(path, self.watcher.interval));
+        self
     }
 
     /// Where helper programs are found; tests point this at fakes.
@@ -149,6 +159,13 @@ impl WatchedPage {
         if self.watcher.changed(now) {
             changed |= self.reload_if_different();
         }
+        if self
+            .config
+            .as_mut()
+            .is_some_and(|config| config.changed(now))
+        {
+            changed |= self.restyle();
+        }
         // Helpers plan from the text on screen, so they wait for a parse in
         // flight to land.
         if self.replan && !self.page.parsing() {
@@ -165,6 +182,23 @@ impl WatchedPage {
             changed |= self.page.refresh_pending(&ready);
         }
         changed
+    }
+
+    /// Apply the style from the config file. If the file does not load, show the
+    /// error and keep the old style. This often happens halfway through an edit.
+    fn restyle(&mut self) -> bool {
+        let Some(config) = &self.config else {
+            return false;
+        };
+        match Settings::load(&config.path) {
+            Ok(settings) => self.page.restyle(&settings),
+            Err(error) => {
+                let error = error.to_string();
+                let line = error.trim().lines().last().unwrap_or_default();
+                self.page.flash(format!("config: {line}"));
+                true
+            }
+        }
     }
 
     /// Read the file again unless the page already shows what is on disk
@@ -284,6 +318,9 @@ impl Page for WatchedPage {
     fn became_visible(&mut self) {
         // Look at the file on the next tick, which the window runs at once.
         self.watcher.last_look = None;
+        if let Some(config) = &mut self.config {
+            config.last_look = None;
+        }
         self.page.became_visible();
     }
 
@@ -375,6 +412,102 @@ mod tests {
 
     fn after(start: Instant, millis: u64) -> Instant {
         start + Duration::from_millis(millis)
+    }
+
+    // Style changes from the config.
+
+    /// Open a page that watches a config file containing `config`.
+    fn open_with_config(name: &str, config: &str) -> (PathBuf, WatchedPage) {
+        let dir = scratch(name);
+        let path = dir.join("doc.md");
+        write_at(&path, &numbered(120), 1);
+        let config_path = dir.join("config.toml");
+        write_at(&config_path, config, 1);
+        let mut settings = Settings::parse(config).unwrap();
+        settings.view.watch_interval_ms = 1;
+        let mut page = open(&path, &settings).with_config(config_path);
+        paint(&mut page, 500, 300);
+        page.step(Instant::now());
+        (dir, page)
+    }
+
+    fn first_pixel(page: &mut WatchedPage) -> u32 {
+        let mut pixels = vec![0; 500 * 300];
+        page.paint(&mut Canvas::new(&mut pixels, 500, 300), 1.0);
+        pixels[0]
+    }
+
+    fn step_later(page: &mut WatchedPage) -> bool {
+        page.step(after(Instant::now(), 1000))
+    }
+
+    #[test]
+    fn should_restyle_and_keep_the_top_block_when_the_config_changes() {
+        let (dir, mut page) = open_with_config("restyle", "[style]\nfont_size = 16\n");
+        page.page_mut()
+            .handle_key(&winit::keyboard::Key::Character("G".into()), false);
+        paint(&mut page, 500, 300);
+        page.page_mut()
+            .handle_key(&winit::keyboard::Key::Character("k".into()), false);
+        paint(&mut page, 500, 300);
+        let before = block_at_top(&page);
+        assert_ne!(before, "line 0", "the page scrolled");
+        write_at(
+            &dir.join("config.toml"),
+            "[style]\nfont_size = 24\nbg = '#010203'\n",
+            2,
+        );
+        assert!(step_later(&mut page));
+        assert_eq!(first_pixel(&mut page), 0x0001_0203);
+        assert_eq!(page.page().font_size(), 24.0);
+        assert_eq!(block_at_top(&page), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_keep_the_zoom_when_the_config_changes_the_font_size() {
+        let (dir, mut page) = open_with_config("restyle-zoom", "[style]\nfont_size = 16\n");
+        page.page = page.page.with_zoom(1.5);
+        write_at(&dir.join("config.toml"), "[style]\nfont_size = 20\n", 2);
+        assert!(step_later(&mut page));
+        assert_eq!(page.page().font_size(), 30.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_return_to_the_opened_scheme_when_the_theme_override_is_removed() {
+        let (dir, mut page) = open_with_config("restyle-scheme", "[view]\ntheme = 'light'\n");
+        let light = first_pixel(&mut page);
+        write_at(&dir.join("config.toml"), "", 2);
+        assert!(step_later(&mut page));
+        assert_ne!(first_pixel(&mut page), light, "opened dark");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_keep_the_old_look_and_say_why_when_the_config_is_broken() {
+        let (dir, mut page) = open_with_config("restyle-broken", "[style]\nbg = '#010203'\n");
+        write_at(&dir.join("config.toml"), "[style]\nbg = 'mauve'\n", 2);
+        assert!(step_later(&mut page), "the message needs a repaint");
+        assert_eq!(first_pixel(&mut page), 0x0001_0203);
+        let message = page.page_mut().take_message().unwrap_or_default();
+        assert!(message.contains("style.bg"), "{message:?}");
+        write_at(&dir.join("config.toml"), "[style]\nbg = '#040506'\n", 3);
+        assert!(step_later(&mut page));
+        assert_eq!(first_pixel(&mut page), 0x0004_0506);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn should_not_repaint_when_the_config_change_is_not_about_the_look() {
+        let (dir, mut page) = open_with_config("restyle-other", "");
+        write_at(
+            &dir.join("config.toml"),
+            "[feedback]\nexport_hook = 'x'\n",
+            2,
+        );
+        assert!(!step_later(&mut page));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // Watcher.

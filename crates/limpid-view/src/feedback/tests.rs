@@ -7,7 +7,7 @@ use crate::{
     clipboard::{Clipboard, Paste},
     editor::{EditorError, Grid},
 };
-use limpid_core::doc::{BlockKind, Doc, Mode, parse};
+use limpid_core::doc::{BlockKind, Doc, ListItem, Mode, parse};
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -2395,7 +2395,9 @@ fn should_resize_an_open_editor_when_the_page_font_changes() {
         theme.font_size *= zoom;
         let mut doc = h.doc.clone();
         doc.blocks = h.fb.overlay(&h.doc.blocks);
-        let layout = lay_out(&doc, 900.0, &theme, 1.0, &mut fonts);
+        // Use a window narrower than the text column at every zoom. In a wider one the
+        // column grows with the font, so the editor always has the same columns.
+        let layout = lay_out(&doc, 500.0, &theme, 1.0, &mut fonts);
         let src = h.fb.box_src().unwrap();
         heights.push(find_block(&layout.blocks, &src).unwrap().rect.h);
         h.fb.paint_box(
@@ -2657,4 +2659,68 @@ fn should_refuse_to_copy_without_touching_the_clipboard_when_the_file_changed_on
     assert!(matches!(h.fb.copy_feedback(), ActionResult::Failed(_)));
     assert!(h.fb.has_unsaved());
     assert_eq!(h.clipboard.borrow().text, "");
+}
+
+const NESTED_CODE: &str = "1. one\n2. set it to:\n\n   ```\n   x\n   ```\n\n   after\n3. three\n";
+
+fn items_of(doc: &Doc) -> &[ListItem] {
+    let BlockKind::List { items, .. } = &doc.blocks[0].kind else {
+        panic!("a list leads the document");
+    };
+    items
+}
+
+#[test]
+fn should_save_the_comment_inside_the_item_when_it_is_about_nested_code() {
+    let mut h = harness(NESTED_CODE, true);
+    let code = items_of(&h.doc)[1].blocks[1].src.clone();
+    h.fb.act(FeedbackAction::OpenComment, Some(&code));
+    h.say(EditorEvent::Save("why?".into()));
+    h.say(EditorEvent::Quit { discard: false });
+    assert_eq!(h.fb.write(), ActionResult::Done("Saved".into()));
+    let written = std::fs::read_to_string(&h.page).unwrap();
+    let doc = parse(&written, Mode::File, &Settings::default());
+    assert_eq!(doc.blocks.len(), 1, "{written}");
+    let items = items_of(&doc);
+    assert_eq!(items.len(), 3, "{written}");
+    let blocks = &items[1].blocks;
+    assert_eq!(blocks.len(), 4, "{written}");
+    assert!(matches!(blocks[1].kind, BlockKind::Code { .. }));
+    assert!(
+        matches!(&blocks[2].kind, BlockKind::Annotation { text, target, .. }
+            if text.trim() == "why?" && *target == blocks[1].src),
+        "{written}"
+    );
+}
+
+#[test]
+fn should_show_the_box_and_the_comment_under_the_code_when_it_is_nested() {
+    let mut h = harness(NESTED_CODE, false);
+    let code = items_of(&h.doc)[1].blocks[1].src.clone();
+    let base = h.doc.blocks.clone();
+    let mut doc = h.doc.clone();
+    h.fb.act(FeedbackAction::OpenComment, Some(&code));
+    doc.blocks = h.fb.overlay(&base);
+    let boxed = items_of(&doc)[1].blocks[2].src.clone();
+    assert_eq!(h.fb.box_src(), Some(boxed));
+    h.say(EditorEvent::Save("why?".into()));
+    h.say(EditorEvent::Quit { discard: false });
+    doc.blocks = h.fb.overlay(&base);
+    assert_eq!(doc.blocks.len(), 1);
+    let blocks = &items_of(&doc)[1].blocks;
+    assert_eq!(blocks.len(), 4);
+    assert!(matches!(h.fb.classify(&blocks[2].src), StopRef::Comment(_)));
+}
+
+#[test]
+fn should_show_one_comment_when_an_item_is_only_code() {
+    let mut h = harness("- a\n- ```\n  x\n  ```\n", false);
+    let code = items_of(&h.doc)[1].blocks[0].src.clone();
+    let base = h.doc.blocks.clone();
+    h.fb.act(FeedbackAction::OpenComment, Some(&code));
+    h.say(EditorEvent::Save("why?".into()));
+    h.say(EditorEvent::Quit { discard: false });
+    let mut doc = h.doc.clone();
+    doc.blocks = h.fb.overlay(&base);
+    assert_eq!(items_of(&doc)[1].blocks.len(), 2);
 }

@@ -202,6 +202,18 @@ impl Document {
     }
 }
 
+/// The longest piece to show in full in the "Yanked" message, in characters.
+const PIECE_LABEL_CHARS: usize = 60;
+
+/// Return how the "Yanked" message names `piece`.
+pub fn piece_label(piece: &str) -> String {
+    if piece.chars().count() <= PIECE_LABEL_CHARS {
+        return piece.to_owned();
+    }
+    let head: String = piece.chars().take(PIECE_LABEL_CHARS - 1).collect();
+    format!("{head}…")
+}
+
 /// How long the operator waits for its next key.
 pub const OPERATOR_TIMEOUT_MS: u64 = 2000;
 
@@ -250,20 +262,55 @@ pub fn blocks_text(source: &str, ranges: &[Range<usize>]) -> String {
         return String::new();
     };
     let text = slice(source, &(start..end));
-    // The range may start after the fence's indent; the indent is part of the fence.
-    let line_start = source
-        .get(..start)
-        .map_or(start, |head| head.rfind('\n').map_or(0, |at| at + 1));
-    let indented = source
-        .get(line_start..start)
-        .filter(|gap| !gap.is_empty() && gap.chars().all(|c| c == ' '))
-        .and_then(|_| source.get(line_start..end));
     if ranges.len() == 1
-        && let Some(code) = fence_body(indented.unwrap_or(text))
+        && let Some(code) = fence_body(&outside_container(source, start, text))
     {
         return finish_code(&code);
     }
     finish(text)
+}
+
+/// Remove the indent and `>` marks that come from the lists and quotes around a
+/// block. `text` is the block's source, and it starts at `start` in `source`.
+pub fn outside_container(source: &str, start: usize, text: &str) -> String {
+    let before = source.get(..start).unwrap_or("");
+    let prefix = before.rsplit('\n').next().unwrap_or("");
+    let width = prefix.chars().count();
+    let quotes = prefix.matches('>').count();
+    let strip = |line: &str| {
+        let mut quotes = quotes;
+        let rest = line
+            .char_indices()
+            .take(width)
+            .find(|&(_, c)| match c {
+                ' ' | '\t' => false,
+                '>' if quotes > 0 => {
+                    quotes -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .map_or_else(
+                || {
+                    line.char_indices()
+                        .nth(width)
+                        .map_or(line.len(), |(at, _)| at)
+                },
+                |(at, _)| at,
+            );
+        line[rest..].to_owned()
+    };
+    text.split('\n')
+        .enumerate()
+        .map(|(at, line)| {
+            if at == 0 {
+                line.to_owned()
+            } else {
+                strip(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Code keeps its own leading indent; only blank lines around it go.
@@ -720,6 +767,13 @@ mod tests {
         let mut operator = Operator::start(0);
         operator.feed(&Chord::parse("i").unwrap());
         assert_eq!(operator.pending_text(), "yi");
+    }
+
+    #[test]
+    fn should_shorten_a_piece_when_naming_a_long_one() {
+        assert_eq!(piece_label("./install.sh"), "./install.sh");
+        assert_eq!(piece_label(&"é".repeat(60)), "é".repeat(60));
+        assert_eq!(piece_label(&"é".repeat(61)), format!("{}…", "é".repeat(59)));
     }
 
     #[test]

@@ -226,17 +226,22 @@ pub fn math_hash(latex: &str, display: bool) -> String {
     blake3::hash(input.as_bytes()).to_hex()[..16].to_owned()
 }
 
-/// Parse `markdown` into a [`Doc`]. Never fails: malformed input yields the
-/// closest readable structure.
-pub fn parse(markdown: &str, mode: Mode, settings: &Settings) -> Doc {
-    let headings = &settings.questions.headings;
-    let options = Options::ENABLE_TABLES
+/// The Markdown extensions a page is read with.
+pub(crate) fn markdown_options() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_MATH
-        | Options::ENABLE_GFM;
+        | Options::ENABLE_GFM
+}
+
+/// Parse `markdown` into a [`Doc`]. Never fails: malformed input yields the
+/// closest readable structure.
+pub fn parse(markdown: &str, mode: Mode, settings: &Settings) -> Doc {
+    let headings = &settings.questions.headings;
+    let options = markdown_options();
     let (protected, offsets) = protect_prose(markdown, options);
     let events: Vec<_> = Parser::new_ext(&protected, options)
         .into_offset_iter()
@@ -675,7 +680,14 @@ impl<'a> Builder<'a> {
             match event {
                 Event::End(_) => break,
                 Event::Start(Tag::Item) => {
-                    let checked = match self.peek_event(0) {
+                    // If the list has blank lines, the task marker is inside a paragraph.
+                    let marker = match self.peek_event(0) {
+                        Some(Event::Start(Tag::Paragraph | Tag::Heading { .. })) => {
+                            self.peek_event(1)
+                        }
+                        event => event,
+                    };
+                    let checked = match marker {
                         Some(Event::TaskListMarker(checked)) => Some(*checked),
                         _ => None,
                     };
@@ -818,6 +830,10 @@ impl<'a> Builder<'a> {
                         continue;
                     }
                     Inline::Text(text.to_string())
+                }
+                Event::TaskListMarker(_) => {
+                    self.position += 1;
+                    continue;
                 }
                 Event::Code(text) => {
                     self.position += 1;
@@ -1195,6 +1211,29 @@ mod tests {
         };
         let checked: Vec<_> = items.iter().map(|item| item.checked).collect();
         assert_eq!(checked, [Some(true), Some(false), None]);
+    }
+
+    #[test]
+    fn should_keep_tasks_and_later_blocks_when_a_task_list_has_blank_lines() {
+        let doc = file("- [x] done\n\n  more\n\n- [ ] open\n\nafter\n");
+        let [
+            Block {
+                kind: BlockKind::List { items, .. },
+                ..
+            },
+            after,
+        ] = &doc.blocks[..]
+        else {
+            panic!("expected a list and a paragraph: {:?}", doc.blocks);
+        };
+        assert_eq!(after.kind, BlockKind::Paragraph(vec![text("after")]));
+        assert_eq!(items[0].checked, Some(true));
+        assert_eq!(items[0].blocks.len(), 2);
+        assert_eq!(
+            items[0].blocks[0].kind,
+            BlockKind::Paragraph(vec![text("done")])
+        );
+        assert_eq!(items[1].checked, Some(false));
     }
 
     #[test]

@@ -7,8 +7,13 @@ use self::load::{Input, Loader, Waker};
 pub mod empty;
 mod mouse;
 pub mod overlay;
+mod responses;
+mod special_yank;
 mod top_bar;
-use self::overlay::{Overlay, OverlayDone};
+use self::{
+    overlay::{Overlay, OverlayDone},
+    responses::ResponseSearch,
+};
 use crate::{
     feedback::{
         Feedback, FeedbackHandle, Focus,
@@ -17,8 +22,8 @@ use crate::{
     goto_file::{self, FileRefsFinder, Opener, SpawnOpener, TargetFinder},
     layout::{Layout, LayoutOptions, boxes::default_env, lay_out_in, rail::RailFollow},
     nav::{
-        ActionResult, Bands, CloseKind, Io, Nav, NavOptions, NoActions, PageActions, Position,
-        Request, ZoomStep,
+        self, ActionResult, Bands, CloseKind, Io, Nav, NavOptions, NoActions, PageActions,
+        Position, Request, ZoomStep,
         command::{BufferCommand, ListKind, PickScope},
         complete::{self, PathBase},
         cursor::{self, Env, StopKind},
@@ -350,6 +355,8 @@ pub struct DocPage {
     mode: Mode,
     doc: Doc,
     theme: Theme,
+    /// The colour scheme the page was opened in. `view.theme` can override it.
+    opened_scheme: Scheme,
     base_font_size: f32,
     zoom: f32,
     options: LayoutOptions,
@@ -359,6 +366,8 @@ pub struct DocPage {
     mouse: mouse::Mouse,
     // The right-click menu, when one is open.
     menu: Option<mouse::ContextMenu>,
+    /// The `ctrl+y` menu, if it is open.
+    special_yank: Option<nav::special_yank::Menu>,
     settings: Settings,
     path: Option<PathBuf>,
     /// Whether the bar along the top names the file; the window decides,
@@ -395,7 +404,7 @@ pub struct DocPage {
     paste: Box<dyn Paste>,
     /// The `:` line's earlier lines.
     command_history: Box<dyn crate::nav::history::CommandHistory>,
-    closer: Option<Box<dyn Closer>>,
+    closer: Option<Rc<dyn Closer>>,
     zoom_memory: Box<dyn ZoomMemory>,
     /// Paint the focus band, search highlights and status bar.
     chrome: bool,
@@ -415,6 +424,8 @@ pub struct DocPage {
     shell: Shell,
     /// `:open`, `:recent` and `:ls`: the picker, drawn over this document.
     overlay: Overlay,
+    /// The search for the session's responses that `?` starts.
+    responses: ResponseSearch,
     /// `gf`: how targets are found and external files opened.
     finder: Box<dyn TargetFinder>,
     opener: Box<dyn Opener>,
@@ -461,7 +472,7 @@ fn paint_outlines(
         theme.focus_edge
     };
     match bands.focus_kind {
-        StopKind::Special => {
+        StopKind::Special | StopKind::Note => {
             cursor::paint_outline(canvas, layout, bands.focus_kind, focus, scroll, edge)
         }
         StopKind::Question => {
@@ -615,14 +626,45 @@ impl DocPage {
         scheme: Scheme,
         fonts: SharedFonts,
     ) -> Self {
-        Self::with_theme(
+        let mut page = Self::with_theme(
             source,
             fallback_title,
             settings,
             theme_for(settings, scheme),
             options_for(settings),
             fonts,
-        )
+        );
+        page.opened_scheme = scheme;
+        page
+    }
+
+    /// Apply the `[style]` and `[view]` settings, keeping the zoom and the reading
+    /// position. If the reader has resized or toggled the contents rail, it stays
+    /// that way unless its own setting changed. Key bindings and the other config
+    /// sections only apply to new windows. Returns whether anything changed.
+    pub fn restyle(&mut self, settings: &Settings) -> bool {
+        let mut theme = theme_for(settings, self.opened_scheme);
+        let base_font_size = theme.font_size;
+        theme.font_size = base_font_size * self.zoom;
+        let old = &self.settings.view;
+        if settings.view.rail_width == old.rail_width {
+            theme.rail_width = self.theme.rail_width;
+        }
+        let mut options = self.options;
+        if settings.view.rail != old.rail {
+            options.rail = settings.view.rail;
+        }
+        options.code_wrap = settings.view.code_wrap;
+        self.settings.style = settings.style.clone();
+        self.settings.view = settings.view.clone();
+        if theme == self.theme && options == self.options {
+            return false;
+        }
+        self.theme = theme;
+        self.base_font_size = base_font_size;
+        self.options = options;
+        self.laid_for = None;
+        true
     }
 
     pub fn with_theme(
@@ -647,6 +689,7 @@ impl DocPage {
             fallback_title,
             mode: Mode::File,
             doc,
+            opened_scheme: theme.scheme,
             base_font_size: theme.font_size,
             zoom: 1.0,
             theme,
@@ -655,6 +698,7 @@ impl DocPage {
             input_mode: InputMode::default(),
             mouse: mouse::Mouse::default(),
             menu: None,
+            special_yank: None,
             settings: settings.clone(),
             path: None,
             path_bar: settings.view.path_bar,
@@ -689,6 +733,7 @@ impl DocPage {
             loader: Loader::new(Mode::File, settings),
             shell: Shell::default(),
             overlay: Overlay::default(),
+            responses: ResponseSearch::default(),
             finder: Box::new(FileRefsFinder),
             opener: Box::new(SpawnOpener),
             goto_targets: Vec::new(),
@@ -758,7 +803,7 @@ impl DocPage {
     }
 
     pub fn with_closer(mut self, closer: Box<dyn Closer>) -> Self {
-        self.closer = Some(closer);
+        self.closer = Some(Rc::from(closer));
         self
     }
 
@@ -988,15 +1033,25 @@ impl DocPage {
         // The cursor follows its block by text, since offsets shift when text
         // above it changes.
         let cursor_block = self.layout.as_ref().and_then(|layout| {
-            let top = self.nav.cursor().stop(layout)?.top;
-            Some((top, block_text(&self.doc, top)?.to_owned()))
+            let stop = self.nav.cursor().stop(layout)?;
+            let block = self.doc.blocks.get(stop.top)?.src.clone();
+            // If the cursor is on something inside the block, remember its offset.
+            let within = (stop.src != block && stop.src.start >= block.start)
+                .then(|| stop.src.start - block.start..stop.src.end - block.start);
+            let text = block_text(&self.doc, stop.top)?.to_owned();
+            Some((stop.top, text, within))
         });
         self.doc = new_doc;
         self.title = title_of(&self.doc, &self.fallback_title);
         self.sync_feedback_title();
-        let retargeted = cursor_block.and_then(|(top, text)| {
+        let retargeted = cursor_block.and_then(|(top, text, within)| {
             let index = find_block_like(&self.doc, &text, top)?;
-            Some(self.doc.blocks.get(index)?.src.clone())
+            let src = self.doc.blocks.get(index)?.src.clone();
+            let same = block_text(&self.doc, index) == Some(text.as_str());
+            match within.filter(|_| same) {
+                Some(within) => Some(src.start + within.start..src.start + within.end),
+                None => Some(src),
+            }
         });
         self.nav.retarget_cursor(retargeted);
         self.adopt_document();
@@ -1249,8 +1304,10 @@ impl DocPage {
                 self.outbox.push(WindowRequest::Command(command));
             }
             Request::GotoFile(range) => self.goto_file(range),
+            Request::SpecialYank(stops) => self.open_special_yank(&stops),
             Request::Shell(command) => self.start_shell(&command),
             Request::Pick(scope) => self.start_picker(scope),
+            Request::Responses => self.find_responses(),
             Request::Buffer(command) => self.buffer_command(command),
         }
     }
@@ -1370,6 +1427,7 @@ impl DocPage {
         match done {
             OverlayDone::Dismissed => {}
             OverlayDone::Open(path) => self.open_here(&path),
+            OverlayDone::Page(handoff) => self.outbox.push(WindowRequest::Open(handoff)),
             OverlayDone::Row(ListKind::Files, row) => {
                 let targets = std::mem::take(&mut self.goto_targets);
                 if let Some(target) = targets.get(row) {
@@ -1421,6 +1479,9 @@ impl DocPage {
             return self.menu_key(input) || self.keyboard_mode();
         }
         let switched = self.keyboard_mode();
+        if self.special_yank.is_some() {
+            return self.special_yank_key(input) || switched;
+        }
         if self.box_open() {
             // Every key belongs to the editor; they arrive through
             // [`DocPage::editor_key`].
@@ -1446,6 +1507,9 @@ impl DocPage {
         let Some(outcome) = self.with_nav(|nav, env, io| nav.handle(input, now, env, io)) else {
             return switched;
         };
+        if !outcome.requests.contains(&Request::Responses) {
+            self.responses.cancel();
+        }
         let mut changed = outcome.redraw;
         for request in outcome.requests {
             self.perform(request);
@@ -1954,9 +2018,11 @@ impl DocPage {
                 scroll,
                 hint: &hint,
             };
-            help::paint(canvas, &mut fonts, &self.theme, scale, bar, &view);
+            let shown = help::paint(canvas, &mut fonts, &self.theme, scale, bar, &view);
+            self.nav.help_painted(shown);
         }
         self.paint_menu(canvas, scale);
+        self.paint_special_yank(canvas, scale);
         status::paint(
             canvas,
             &mut self.fonts.borrow_mut(),
@@ -2055,6 +2121,7 @@ impl DocPage {
     fn background_busy(&self) -> bool {
         self.loader.busy()
             || self.shell.busy()
+            || self.responses.busy()
             || self
                 .feedback
                 .as_ref()
@@ -2073,7 +2140,7 @@ impl DocPage {
             // that up, and serves where nobody wakes the loop.
             return feedback_period.min(LOAD_POLL_INTERVAL);
         }
-        if self.shell.busy() {
+        if self.shell.busy() || self.responses.busy() {
             return feedback_period.min(SHELL_POLL_INTERVAL);
         }
         feedback_period
@@ -2082,6 +2149,7 @@ impl DocPage {
     fn document_tick(&mut self) -> bool {
         let mut changed = self.poll_loaded();
         changed |= self.poll_shell();
+        changed |= self.poll_responses();
         changed |= self.nav.tick_completion();
         let delta = self.drag_scroll_delta();
         if delta != 0.0 {
@@ -2170,6 +2238,10 @@ pub mod load {
         pub fn with_waker(mut self, waker: Option<Waker>) -> Self {
             self.waker = waker;
             self
+        }
+
+        pub fn waker(&self) -> Option<Waker> {
+            self.waker.clone()
         }
 
         pub fn with_parser(mut self, parser: Parser) -> Self {
@@ -4776,6 +4848,19 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_the_cursor_on_nested_code_when_text_is_inserted_above_on_reload() {
+        let source = "- one\n- two\n\n  ```\n  code\n  ```\n- three\n";
+        let mut page = page(source);
+        paint(&mut page, 800, 600, 1.0);
+        press(&mut page, "j");
+        press(&mut page, "j");
+        assert_eq!(focused(&page), "```\n  code\n  ```");
+        page.replace_source(&format!("new first\n\n{source}"));
+        paint(&mut page, 800, 600, 1.0);
+        assert_eq!(focused(&page), "```\n  code\n  ```");
+    }
+
+    #[test]
     fn should_keep_the_offset_when_text_is_inserted_above_on_reload() {
         let mut page = chrome_page(&format!("intro\n\n{}", code_of(400)));
         paint(&mut page, 800, 600, 1.0);
@@ -5180,6 +5265,8 @@ mod progress_tests {
     }
 
     fn press_help(page: &mut DocPage) {
-        page.handle_input(&KeyInput::named("?"));
+        for key in [":", "h", "enter"] {
+            page.handle_input(&KeyInput::named(key));
+        }
     }
 }
