@@ -95,12 +95,12 @@ pub enum Request {
     TogglePathBar,
     /// `gf`: open the files named in this source range.
     GotoFile(Range<usize>),
-    /// `ctrl+y`: list what can be yanked from the stops at these ranges.
+    /// `ctrl+y`: list what can be yanked from the blocks at these source ranges.
     SpecialYank(Vec<Range<usize>>),
     /// `:!cmd`: run `cmd` in the user's shell.
     Shell(String),
     Pick(PickScope),
-    /// Pick a response of the session this page came from.
+    /// `?`: list the other responses in the page's session.
     Responses,
     /// A buffer command, for the window to carry out.
     Buffer(BufferCommand),
@@ -268,7 +268,7 @@ pub struct Nav {
     /// The window's argument list entry and length, shown as `[2/5]`.
     arg_position: Option<(usize, usize)>,
     operator: Option<Operator>,
-    /// The line at the top of the key reference.
+    /// The line at the top of the key list.
     help_scroll: usize,
 }
 
@@ -590,7 +590,7 @@ impl Nav {
         (self.mode == Mode::Help).then(|| (help::rows(&self.keymap), self.help_scroll))
     }
 
-    /// Keep the scroll the key reference was painted at.
+    /// Save the scroll position that the key list was drawn at.
     pub fn help_painted(&mut self, scroll: usize) {
         self.help_scroll = scroll;
     }
@@ -679,7 +679,8 @@ impl Nav {
         Some(stops[low].src.start..stops[high].src.end)
     }
 
-    /// The source ranges of the selected stops, or of the focused one.
+    /// Return the source ranges of the selected blocks, or of the focused block if
+    /// nothing is selected.
     fn selected_stops(&self, layout: &Layout) -> Vec<Range<usize>> {
         let stops = collect_stops(layout);
         let Some(at) = self.cursor.locate(&stops) else {
@@ -696,7 +697,7 @@ impl Nav {
             .collect()
     }
 
-    /// Yank `text`, one piece of a block, and end the visual selection.
+    /// Yank `text` and end the visual selection.
     pub fn yank_piece(&mut self, text: &str, now_ms: u64, io: &mut Io) {
         self.visual_anchor = None;
         self.copy(text, &yank::piece_label(text), now_ms, io);

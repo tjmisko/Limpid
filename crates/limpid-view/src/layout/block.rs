@@ -116,8 +116,8 @@ pub fn margins(kind: &BlockKind, flow: Flow) -> (f32, f32) {
     }
 }
 
-/// Whether a block inside a list item, quote or footnote is a stop of its
-/// own. Text there belongs to the stop around it.
+/// Whether a block can take the focus when it is inside a list item, quote or
+/// footnote. Text cannot: the focus goes to the item or quote around it.
 pub fn stops_when_nested(kind: &BlockKind) -> bool {
     matches!(
         kind,

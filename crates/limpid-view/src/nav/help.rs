@@ -1,6 +1,6 @@
-//! The key reference: a dialog listing the live keymap by group, so remapped
-//! keys show as the user set them. It is sized from the page's text, so it
-//! zooms with the page.
+//! The list of keys that `:help` opens. It reads the current keymap, so it shows
+//! any keys the user has changed. Its size follows the page's text, so it zooms
+//! with the page.
 
 use super::{
     ZoomStep,
@@ -14,16 +14,16 @@ use crate::{
 };
 use std::ops::Range;
 
-/// What the reference shows: the rows, the one at the top of the first
-/// column, and the footer line.
+/// What to show in the key list. `scroll` is the row at the top of the first
+/// column, and `hint` is the footer text.
 pub struct View<'a> {
     pub rows: &'a [Row],
     pub scroll: usize,
     pub hint: &'a str,
 }
 
-/// One line of the reference: the keys and what they do. Rows of one group
-/// follow each other.
+/// One row of the list: the keys and what they do. Rows in the same group must
+/// be next to each other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub group: &'static str,
@@ -31,22 +31,21 @@ pub struct Row {
     pub what: &'static str,
 }
 
-/// Lines moved by `Ctrl-d` and `Ctrl-u`.
+/// How many lines `Ctrl-d` and `Ctrl-u` scroll.
 const PAGE_LINES: usize = 8;
 
-/// Between the keys of a row that lists several actions.
+/// Goes between the keys in a row that lists several actions.
 const SEPARATOR: &str = " / ";
 
-/// Text size as a share of the page's.
+/// Text size, as a fraction of the page's text size.
 const TEXT_SHARE: f32 = 0.75;
-/// Smallest text worth painting, device px.
+/// The smallest text size we draw, in device px.
 const SMALLEST_TEXT: f32 = 5.0;
 
-/// The keys of a row.
 enum Keys {
-    /// The first key of each action.
+    /// The first key of each of these actions.
     Bound(&'static [Action]),
-    /// The yank key followed by each of these.
+    /// The yank key, followed by each of these.
     Yank(&'static [&'static str]),
     /// Keys and commands that cannot be remapped.
     Fixed(&'static str),
@@ -246,7 +245,7 @@ fn pretty_binding(binding: &str) -> String {
     }
 }
 
-/// The reference for `keymap`. An action with no key is left out of its row.
+/// Build the rows for `keymap`. Actions without a key are left out.
 pub fn rows(keymap: &Keymap) -> Vec<Row> {
     let first_key = |action: &Action| {
         let bindings = keymap.bindings_of(*action);
@@ -274,7 +273,7 @@ pub fn rows(keymap: &Keymap) -> Vec<Row> {
     rows
 }
 
-/// `yank` then `then`, as `yy` or `Ctrl-k y`.
+/// Join the yank key and the key after it, as in `yy` or `Ctrl-k y`.
 fn after(yank: &str, then: &str) -> String {
     if yank.chars().count() == 1 {
         return format!("{yank}{then}");
@@ -291,9 +290,9 @@ pub enum HelpKey {
     Close,
 }
 
-/// Handle a key while the dialog is open. Keys keep what they do on the page
-/// where that makes sense here; the rest are swallowed. `scroll` may pass the
-/// end: [`paint`] returns where it stops.
+/// Handle a key while the list is open. Scrolling, zoom and close keys work as
+/// they do on the page, and all other keys do nothing. `scroll` can go past the
+/// end, and [`paint`] returns the corrected value.
 pub fn handle(chord: &Chord, scroll: &mut usize, keymap: &mut Keymap, now_ms: u64) -> HelpKey {
     if chord.key == "escape" || (chord.key == "c" && chord.ctrl) {
         return HelpKey::Close;
@@ -324,7 +323,8 @@ pub fn handle(chord: &Chord, scroll: &mut usize, keymap: &mut Keymap, now_ms: u6
     }
 }
 
-/// Lines down and up for the keys that scroll whatever the keymap says.
+/// Return how many lines down and how many lines up to scroll. These keys work
+/// here whatever the keymap says.
 fn fixed_motion(chord: &Chord) -> (usize, usize) {
     match (chord.key.as_str(), chord.ctrl) {
         ("j" | "down", false) => (1, 0),
@@ -342,7 +342,7 @@ fn shape(fonts: &mut Fonts, theme: &Theme, size: f32, text: &str, style: TextSty
     block
 }
 
-/// The keys of a row, with the separators quieter than the keys.
+/// Lay out the keys of a row, with the separators in a quieter colour.
 fn shape_keys(fonts: &mut Fonts, theme: &Theme, size: f32, keys: &str) -> TextBlock {
     let mut spans = Vec::new();
     for (at, key) in keys.split(SEPARATOR).enumerate() {
@@ -363,7 +363,8 @@ fn shape_keys(fonts: &mut Fonts, theme: &Theme, size: f32, keys: &str) -> TextBl
     block
 }
 
-/// The widest word of `text`, which an unwrapped `block` holds.
+/// Return the width of the widest word in `text`. `block` holds the same text
+/// without wrapping.
 fn widest_word(block: &TextBlock, text: &str) -> f32 {
     let (mut widest, mut word) = (0.0f32, 0.0);
     for glyph in block.glyphs() {
@@ -374,45 +375,45 @@ fn widest_word(block: &TextBlock, text: &str) -> f32 {
     widest
 }
 
-/// One line of the dialog, a group's name or a row, at its place in the
-/// unscrolled columns.
+/// One line in the list, either a group name or a row. Its position ignores
+/// scrolling.
 struct Line {
     column: usize,
     y: f32,
     height: f32,
-    /// What must be in view for the line to show: for a group's name, its
-    /// first row too.
+    /// The area that must be visible before we draw this line. For a group name,
+    /// this includes the group's first row.
     needs: f32,
-    /// Each text and its offset from the line's corner.
+    /// Each piece of text, and its offset from the top left of the line.
     texts: Vec<(TextBlock, f32, f32)>,
 }
 
-/// Where everything in the dialog goes, in device pixels.
+/// The position of everything in the list, in device pixels.
 struct Plan {
     size: f32,
     panel: Rect,
-    /// The part of the panel the lines scroll in.
+    /// The part of the panel that scrolls.
     area: Rect,
     column_width: f32,
     column_gap: f32,
     lines: Vec<Line>,
-    /// Height of the tallest column.
+    /// The height of the tallest column.
     height: f32,
-    /// The line at the top of the first column, and the last it can be.
+    /// The line at the top of the first column, and the furthest we can scroll.
     top: usize,
     last_top: usize,
-    /// The footer, when there is room for it.
+    /// The footer, if there is room for it.
     hint: Option<TextBlock>,
 }
 
 impl Plan {
-    /// How far the columns are scrolled. Lines of the first column come
-    /// first, so the same line stays on top when the columns change.
+    /// How far the columns are scrolled. Lines in the first column come first in
+    /// `lines`, so the same line stays at the top when the column count changes.
     fn offset(&self) -> f32 {
         self.lines[self.top].y
     }
 
-    /// The lines in view and where each one goes.
+    /// Return the visible lines and where to draw each one.
     fn shown(&self) -> impl Iterator<Item = (&Line, Rect)> {
         let offset = self.offset();
         self.lines
@@ -430,8 +431,8 @@ fn in_view(line: &Line, offset: f32, room: f32) -> bool {
     line.y >= offset - 0.5 && line.y + line.needs <= offset + room + 0.5
 }
 
-/// Lay the dialog out in a window of this size, smaller than asked when a
-/// word or a line would not fit. `None` when there is no room at all.
+/// Lay out the list for a window of this size. If a word or line does not fit,
+/// try smaller text. Returns `None` if nothing fits.
 fn plan(
     fonts: &mut Fonts,
     theme: &Theme,
@@ -463,7 +464,7 @@ fn plan_at(
     let (gap, column_gap) = (size * 1.2, size * 3.0);
     let widest = window.0 - 2.0 * (margin + pad);
     let inside = window.1 - 2.0 * (margin + pad);
-    // The footer goes when it would leave only a few lines.
+    // Drop the footer if it would leave room for only a few lines.
     let footer = size * 2.2;
     let footer = if inside - footer < size * 8.0 {
         0.0
@@ -511,7 +512,8 @@ fn plan_at(
             .map(|((_, what), row)| widest_word(what, row.what)),
     );
 
-    // Labels beside the keys, wrapped when they must be; else under them.
+    // Put labels beside the keys, and wrap them if needed. If that does not fit,
+    // put them under the keys.
     let what_x = keys_width + gap;
     let natural = what_x + what_width;
     let stacked = natural > widest && widest - what_x < what_word.max(size * 7.0);
@@ -531,7 +533,8 @@ fn plan_at(
         }
     }
 
-    // The lines of each group, its name first, from y 0.
+    // Build the lines of each group, starting with its name. Each group starts at
+    // y = 0.
     let spacing = size * 0.25;
     let mut groups: Vec<(f32, Vec<Line>)> = Vec::new();
     let mut before = None;
@@ -571,7 +574,8 @@ fn plan_at(
         }
     }
 
-    // As few columns as show everything at once, else as many as fit.
+    // Use the fewest columns that show everything. If nothing does, use as many
+    // columns as fit.
     let heights: Vec<f32> = groups.iter().map(|(height, _)| *height).collect();
     let most_columns = ((widest + column_gap) / (column_width + column_gap)) as usize;
     let most_columns = most_columns.clamp(1, heights.len());
@@ -633,8 +637,8 @@ fn plan_at(
     None
 }
 
-/// Put groups of these heights, in order, into at most `count` columns so
-/// that the tallest is as short as it can be. Returns the groups of each
+/// Split groups with these heights into at most `count` columns, in order, and
+/// keep the tallest column as short as possible. Returns the groups in each
 /// column and the height of the tallest.
 fn split(heights: &[f32], gap: f32, count: usize) -> (Vec<Range<usize>>, f32) {
     let tall = |groups: Range<usize>| {
@@ -663,9 +667,9 @@ fn split(heights: &[f32], gap: f32, count: usize) -> (Vec<Range<usize>>, f32) {
     (std::iter::once(0..groups).collect(), tall(0..groups))
 }
 
-/// The first line that, at the top of the first column, shows the end of
-/// every column. `None` when there is none, or when some line never shows
-/// whole on the way there.
+/// Find the first line that, when scrolled to the top, makes the end of every
+/// column visible. Returns `None` if there is no such line, or if some line would
+/// never be fully visible while scrolling there.
 fn last_top(lines: &[Line], height: f32, room: f32) -> Option<usize> {
     let tops = || lines.iter().take_while(|line| line.column == 0);
     let last = tops().position(|line| line.y + room >= height - 0.5)?;
@@ -675,9 +679,9 @@ fn last_top(lines: &[Line], height: f32, room: f32) -> Option<usize> {
         .then_some(last)
 }
 
-/// Paint the dialog centred over a `canvas` whose bottom `reserved` pixels
-/// belong to the status bar, dimming the page behind it. Returns the scroll
-/// it painted, which is never past the end.
+/// Draw the list in the middle of `canvas` and dim the page behind it. The
+/// bottom `reserved` pixels belong to the status bar. Returns the scroll
+/// position it used, which is never past the end.
 pub fn paint(
     canvas: &mut Canvas,
     fonts: &mut Fonts,
@@ -736,8 +740,8 @@ mod tests {
     use limpid_core::{settings::Settings, transport::Scheme};
     use std::{cell::RefCell, collections::BTreeMap, path::Path, rc::Rc};
 
-    /// The actions the reference leaves out on purpose. Name each in the
-    /// README when adding it here.
+    /// Actions that the list leaves out on purpose. If you add one here, document
+    /// its key in the README.
     const LEFT_OUT: &[Action] = &[];
 
     const HINT: &str = "Esc to close";
@@ -782,7 +786,7 @@ mod tests {
         plan(fonts, &zoomed(zoom), 1.0, window, &view).unwrap()
     }
 
-    /// Every text in view, where it was put.
+    /// Return where each visible piece of text was drawn.
     fn text_rects(plan: &Plan) -> Vec<Rect> {
         plan.shown()
             .flat_map(|(line, rect)| {
@@ -1017,7 +1021,7 @@ mod tests {
         assert!(page.handle_input(&KeyInput::named("+")), "asks to repaint");
         assert!(page.font_size() > text_size);
         assert_eq!(page.nav().state(), StateName::Help);
-        // The middle of the window is inside the dialog, not the page.
+        // The middle of the window is on the list, not the page.
         let middle = 1000 * 300..1000 * 400;
         let after = picture(&mut page);
         assert_ne!(before[middle.clone()], after[middle.clone()]);
@@ -1036,7 +1040,7 @@ mod tests {
         assert_ne!(end, render(&mut page, 500, 400, 1.0).unwrap().pixels);
     }
 
-    /// With its key, or from the command line when it has none.
+    /// Open the list with its key, or with `:help` if it has no key.
     fn open_help(page: &mut DocPage) {
         let bound = page.nav().keymap().bindings_of(Action::Help);
         let keys = match bound.first() {
@@ -1061,7 +1065,7 @@ mod tests {
         page
     }
 
-    /// Writes pictures of the list into the directory `LIMPID_HELP_PNG_DIR`.
+    /// If `LIMPID_HELP_PNG_DIR` is set, save pictures of the list there.
     #[test]
     fn should_render_at_every_size_when_asked_for_pictures() {
         let Some(dir) = std::env::var_os("LIMPID_HELP_PNG_DIR") else {

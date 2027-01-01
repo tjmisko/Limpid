@@ -355,7 +355,7 @@ pub struct DocPage {
     mode: Mode,
     doc: Doc,
     theme: Theme,
-    /// The scheme the page was opened in, which `view.theme` may override.
+    /// The colour scheme the page was opened in. `view.theme` can override it.
     opened_scheme: Scheme,
     base_font_size: f32,
     zoom: f32,
@@ -366,7 +366,7 @@ pub struct DocPage {
     mouse: mouse::Mouse,
     // The right-click menu, when one is open.
     menu: Option<mouse::ContextMenu>,
-    /// The `ctrl+y` menu, when it is open.
+    /// The `ctrl+y` menu, if it is open.
     special_yank: Option<nav::special_yank::Menu>,
     settings: Settings,
     path: Option<PathBuf>,
@@ -424,7 +424,7 @@ pub struct DocPage {
     shell: Shell,
     /// `:open`, `:recent` and `:ls`: the picker, drawn over this document.
     overlay: Overlay,
-    /// `?`: looks for the session's responses before their picker opens.
+    /// The search for the session's responses that `?` starts.
     responses: ResponseSearch,
     /// `gf`: how targets are found and external files opened.
     finder: Box<dyn TargetFinder>,
@@ -638,10 +638,10 @@ impl DocPage {
         page
     }
 
-    /// Take the look (`[style]` and `[view]`) of `settings`, keeping the
-    /// zoom and the reading position. A rail the reader resized or toggled
-    /// stays so unless its own setting changed. Key remaps and the other
-    /// tables wait for the next window. Returns whether the look changed.
+    /// Apply the `[style]` and `[view]` settings, keeping the zoom and the reading
+    /// position. If the reader has resized or toggled the contents rail, it stays
+    /// that way unless its own setting changed. Key bindings and the other config
+    /// sections only apply to new windows. Returns whether anything changed.
     pub fn restyle(&mut self, settings: &Settings) -> bool {
         let mut theme = theme_for(settings, self.opened_scheme);
         let base_font_size = theme.font_size;
@@ -1035,7 +1035,7 @@ impl DocPage {
         let cursor_block = self.layout.as_ref().and_then(|layout| {
             let stop = self.nav.cursor().stop(layout)?;
             let block = self.doc.blocks.get(stop.top)?.src.clone();
-            // A stop inside the block is remembered by its place in it.
+            // If the cursor is on something inside the block, remember its offset.
             let within = (stop.src != block && stop.src.start >= block.start)
                 .then(|| stop.src.start - block.start..stop.src.end - block.start);
             let text = block_text(&self.doc, stop.top)?.to_owned();

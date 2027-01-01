@@ -433,7 +433,8 @@ fn paint_frame(canvas: &mut Canvas, theme: &Theme, scale: f32, outer: Rect) {
         return;
     };
     let inset = Rect::new(room, room, outer.w, outer.h);
-    // The stroke is centred on its path; this keeps all of it inside `outer`.
+    // A stroke is drawn half on each side of its path. Move the path in so that the
+    // whole border stays inside `outer`.
     let ring = Rect::new(
         room + border,
         room + border,
@@ -509,7 +510,7 @@ fn paint_footer(
         .max(8.0);
     let pad = BOX_PAD_X * scale;
     let border = scale.round().max(1.0);
-    // Inside the frame's two-border-wide ring.
+    // The border is two units wide. Keep the footer inside it.
     let ring = 2.0 * border;
     let inner = box_inner(outer, scale);
     let row = (scaled_theme(theme, scale).font_size * GRID_LINE_HEIGHT)

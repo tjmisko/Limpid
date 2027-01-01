@@ -680,7 +680,7 @@ impl<'a> Builder<'a> {
             match event {
                 Event::End(_) => break,
                 Event::Start(Tag::Item) => {
-                    // With blank lines in the list, the marker is inside the paragraph.
+                    // If the list has blank lines, the task marker is inside a paragraph.
                     let marker = match self.peek_event(0) {
                         Some(Event::Start(Tag::Paragraph | Tag::Heading { .. })) => {
                             self.peek_event(1)

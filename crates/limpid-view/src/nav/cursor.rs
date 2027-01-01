@@ -13,10 +13,10 @@ use std::ops::Range;
 /// Distance kept between a revealed stop and the window edge, CSS px.
 pub const REVEAL_MARGIN: f32 = 12.0;
 pub const ALIGN_MARGIN: f32 = 8.0;
-/// How far the focus band reaches past each side of the text column, CSS px.
+/// How far the focus band extends past each side of the text column, in CSS px.
 pub const BAND_REACH: f32 = 10.0;
 
-/// [`BAND_REACH`] in device pixels, less when the page's `gutter` is narrower.
+/// Return [`BAND_REACH`] in device pixels, or `gutter` if that is smaller.
 pub fn band_reach(gutter: f32, scale: f32) -> f32 {
     (BAND_REACH * scale).min(gutter)
 }
@@ -135,7 +135,7 @@ pub enum StopKind {
     Heading,
     /// Code, a diagram or a table: an outline, no band.
     Special,
-    /// A saved comment: outlined like [`StopKind::Special`].
+    /// A saved comment. It gets an outline, like [`StopKind::Special`].
     Note,
     /// A question: a teal outline around its box.
     Question,
@@ -149,7 +149,8 @@ impl StopKind {
             Content::Pending(pending) => match pending.kind {
                 PendingKind::Field => Self::Question,
                 PendingKind::Table | PendingKind::Mermaid => Self::Special,
-                // The editor box has no parts and draws its own ring.
+                // The editor box also has this kind, but it has no parts and draws its own
+                // border.
                 PendingKind::Annotation if !pending.parts.is_empty() => Self::Note,
                 _ => Self::Text,
             },

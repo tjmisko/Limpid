@@ -41,8 +41,8 @@ pub fn grid_row_height(font_size: f32) -> f32 {
     (font_size * GRID_LINE_HEIGHT).round().max(1.0)
 }
 
-/// Padding of comments and of the editor box, CSS px: the same, so text stays
-/// put when a comment is opened for editing.
+/// Padding inside comments and the editor box, in CSS px. They share it so that
+/// the text does not move when you open a comment to edit it.
 pub const BOX_PAD_X: f32 = 20.0;
 pub const BOX_PAD_Y: f32 = 16.0;
 
@@ -51,7 +51,7 @@ struct Look {
     pad_x: f32,
     pad_y: f32,
     radius: f32,
-    /// Spans the whole text column, whatever the indent.
+    /// Use the full width of the text column, even inside a list item.
     full_column: bool,
 }
 
@@ -86,8 +86,7 @@ const ITEM_GAP: f32 = 6.0;
 /// Space between a question's options and the reply box under them, CSS px.
 const REPLY_GAP: f32 = 10.0;
 
-/// The column slice a box with `look` takes: the flow it sits in, or the
-/// whole text column even inside a list item.
+/// Return the x position and width of a box with `look`.
 fn slot(cx: &Cx, flow: Flow, look: &Look) -> (f32, f32) {
     if look.full_column {
         return (0.0, cx.column_width);
@@ -329,8 +328,9 @@ pub fn lay_field(
     pending_block(block, flow, y, index, stop, PendingKind::Field, text, shape)
 }
 
-/// A saved or pending reply or comment, or the editor box when `text` is a
-/// box marker. Both are in the ink colour, comments in monospace.
+/// Lay out a saved or pending reply or comment. If `text` is a box marker, lay
+/// out the editor box instead. Replies and comments use the ink colour, and
+/// comments are monospace.
 #[allow(clippy::too_many_arguments)]
 pub fn lay_annotation(
     cx: &mut Cx,

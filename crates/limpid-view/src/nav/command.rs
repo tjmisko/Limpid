@@ -38,7 +38,7 @@ pub enum Command {
     Shell(String),
     Open,
     Recent,
-    /// The key reference.
+    /// Show the key list.
     Help,
     /// A command about the window's buffers, handled by the window.
     Buffer(BufferCommand),

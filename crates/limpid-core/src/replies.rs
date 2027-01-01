@@ -1,6 +1,8 @@
-//! Feedback written into a Markdown file, and the sending of saved feedback to
-//! an agent. What feedback is and the sidecar it is kept in are
-//! `limpid_shared::replies`, re-exported here.
+//! Writes comments and replies into the user's Markdown file, and sends saved
+//! feedback to the agent.
+//!
+//! The feedback types and the `.replies.json` file format are in
+//! `limpid_shared::replies`. This module re-exports them.
 
 use crate::{doc::markdown_options, paths::Paths};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -59,7 +61,7 @@ fn annotation_spans(source: &str) -> Vec<AnnotationSpan> {
     for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
         match event {
             Event::Start(Tag::HtmlBlock) => block = Some((range.start, String::new())),
-            // The parser leaves out the indent of the list item it is in.
+            // For a comment in a list item, these lines come without the item's indent.
             Event::Html(line) => {
                 if let Some((_, raw)) = &mut block {
                     raw.push_str(&line);
@@ -371,7 +373,7 @@ impl FileRevision {
                 }
                 FileEdit::CommentDelete { start, end } => {
                     check_annotation_range(source, *start, *end)?;
-                    // An indent left behind would move the next line.
+                    // Delete the indent too. Left behind, it would indent the next line.
                     operations.push(Op::Replace {
                         start: before_indent(source, *start),
                         end: *end,
@@ -501,8 +503,9 @@ enum ContainerKind {
     Footnote,
 }
 
-/// The containers around the block starting at `start`, outermost first. Ends
-/// at the first quote: a comment goes after it, not in it.
+/// List the quotes, lists, list items and footnotes that contain the block at
+/// `start`, outermost first. Stop at the first quote, because a comment goes
+/// after a quote and never inside it.
 fn containers_at(source: &str, start: usize) -> Vec<(ContainerKind, Range<usize>)> {
     let mut containers = Vec::new();
     for (event, range) in Parser::new_ext(source, markdown_options()).into_offset_iter() {
@@ -526,8 +529,8 @@ fn containers_at(source: &str, start: usize) -> Vec<(ContainerKind, Range<usize>
     containers
 }
 
-/// The start of the line `at` is on when only its indent comes before `at`,
-/// else `at`.
+/// If only spaces and tabs come before `at` on its line, return the start of
+/// the line. Otherwise return `at`.
 fn before_indent(source: &str, at: usize) -> usize {
     let before = source[..at].trim_end_matches([' ', '\t']);
     if before.is_empty() || before.ends_with('\n') {
@@ -537,7 +540,8 @@ fn before_indent(source: &str, at: usize) -> usize {
     }
 }
 
-/// How many columns of indent keep a line inside `containers`.
+/// Return how many columns to indent a line so that it stays inside
+/// `containers`.
 fn container_indent(source: &str, containers: &[(ContainerKind, Range<usize>)]) -> usize {
     let mut indent = 0;
     for (kind, range) in containers {
@@ -550,15 +554,15 @@ fn container_indent(source: &str, containers: &[(ContainerKind, Range<usize>)]) 
     indent
 }
 
-/// The column where the text of the list item starting at `start` starts.
-/// Tabs reach to the next multiple of four.
+/// Return the column where the text of the list item at `start` begins. A tab
+/// moves to the next multiple of four.
 fn item_indent(source: &str, start: usize) -> usize {
     let advance = |column: usize, ch: char| match ch {
         '\t' => column + 4 - column % 4,
         _ => column + 1,
     };
-    // The parser starts an item at its indent, or after a tab even at the
-    // newline before it.
+    // The parser may start an item at its indent, or at the newline before it
+    // when the item follows a tab. Skip to the marker.
     let item = source[start..].trim_start_matches(['\n', ' ', '\t']);
     let marker = source.len() - item.len();
     let line = source[..marker].rfind('\n').map_or(0, |at| at + 1);
@@ -569,7 +573,8 @@ fn item_indent(source: &str, start: usize) -> usize {
     let column = rest[..rest.len() - text.len()]
         .chars()
         .fold(marker_end, advance);
-    // Past four columns the text is code, one column after the marker.
+    // Text more than four columns after the marker is a code block, and the item
+    // then starts one column after the marker.
     if text.is_empty() || text.starts_with(['\r', '\n']) || column > marker_end + 4 {
         marker_end + 1
     } else {
@@ -577,17 +582,21 @@ fn item_indent(source: &str, start: usize) -> usize {
     }
 }
 
-/// How far a comment about the block starting at `start` is indented, so that
-/// a comment on a block in a list item stays inside the item.
+/// Return the indent that keeps a comment about the block at `start` inside
+/// the same list item.
 fn list_indent(source: &str, start: usize) -> usize {
     container_indent(source, &containers_at(source, start))
 }
 
-/// Where a comment about the block at `start..end` goes, and its indent:
-/// right after the block, or after the quote the block is in, since a comment
-/// there would cut the quote in two. A fence with no end would take the
-/// comment as code, so then it goes after the list around the block. `None`
-/// when there is nothing around it.
+/// Find where to insert a comment about the block at `start..end`, and how far
+/// to indent it.
+///
+/// The comment normally goes right after the block. If the block is in a quote,
+/// it goes after the quote, because putting it inside would split the quote.
+///
+/// A comment after an unclosed code fence would become part of the code. In that
+/// case it goes after the list, quote or footnote that holds the fence. Returns
+/// `None` if the fence is not inside any of those.
 fn comment_position(source: &str, start: usize, end: usize) -> Option<(usize, usize)> {
     let containers = containers_at(source, start);
     source.get(..end)?;
@@ -1465,7 +1474,7 @@ mod tests {
         assert_eq!(list_indent("short", 99), 0);
     }
 
-    /// The blocks without source ranges or saved comments.
+    /// Return the blocks without source ranges and without saved comments.
     fn structure(blocks: &[Block]) -> Vec<Block> {
         blocks
             .iter()
@@ -1489,8 +1498,8 @@ mod tests {
             .collect()
     }
 
-    /// Every block a comment can be about, with where the block the comment
-    /// follows starts: the block itself, or the quote it is in.
+    /// List every block that can have a comment. Each comes with the start of the
+    /// block that the comment should follow: the block itself, or the quote it is in.
     fn comment_targets(
         blocks: &[Block],
         quote: Option<usize>,
@@ -1506,7 +1515,7 @@ mod tests {
                 BlockKind::List { items, .. } => {
                     for item in items {
                         comment_targets(&item.blocks, quote, out);
-                        // A list item is focused from its first block to its last.
+                        // A list item's focus range runs from its first block to its last.
                         if let (Some(first), Some(last)) = (item.blocks.first(), item.blocks.last())
                         {
                             let after = quote.unwrap_or(last.src.start);
@@ -1519,7 +1528,7 @@ mod tests {
         }
     }
 
-    /// The text and the start of the preceding block of every comment.
+    /// Return the text of every comment, and the start of the block before it.
     fn comments_in(blocks: &[Block], out: &mut Vec<(String, usize)>) {
         for block in blocks {
             match &block.kind {
@@ -1556,8 +1565,9 @@ mod tests {
         result.map(|()| saved)
     }
 
-    /// Save, edit and delete a comment on the block at `target`, and say what
-    /// went wrong. `after` is where the block the comment follows starts.
+    /// Save, edit and delete a comment on the block at `target`. Returns an error
+    /// message if any step goes wrong. `after` is the start of the block that the
+    /// comment should follow.
     fn round_trip(source: &str, target: &Range<usize>, after: usize) -> Result<(), String> {
         let before = structure(&parse_file(source).blocks);
         let user_lines = |text: &str| {
@@ -1621,7 +1631,7 @@ mod tests {
     #[test]
     fn should_keep_the_structure_when_a_comment_on_any_block_is_saved_edited_and_deleted() {
         let shapes = [
-            // Code marked by its indent.
+            // Code marked by indentation.
             "para\n\n    code\n\n    more\n\nafter\n",
             "    code\nafter\n",
             "\tcode\n\nafter\n",
@@ -1673,7 +1683,7 @@ mod tests {
             "- > a\n  >\n  > > deep\n  >\n  > b\n\n  after\n- two\n",
             // Footnotes.
             "See[^1].\n\n[^1]: note\n\n    - one\n\n      para\n\n    more\n\nafter\n",
-            // A fence with no end is ended by the item or quote around it.
+            // Unclosed fences that end where the list item or quote ends.
             "> ```\n> x\n\nafter\n",
         ];
         let mut failures = Vec::new();

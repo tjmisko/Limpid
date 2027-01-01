@@ -281,7 +281,7 @@ fn flush_prose(text: &mut String, at: usize, out: &mut Vec<FileRef>) {
     text.clear();
 }
 
-/// What ends a token inside a code block.
+/// Whether `c` separates words in a code block.
 pub(crate) fn is_code_separator(c: char) -> bool {
     c.is_whitespace() || "\"'`()[]<>{},;=".contains(c)
 }
@@ -485,7 +485,7 @@ fn prose_shaped(path: &str, windows: bool) -> bool {
         || (path.contains(|c| is_separator(c, windows)) && has_extension(path, windows))
 }
 
-/// The path `raw` names, when it is shaped like one as `tier` reads it.
+/// Return the path in `raw` if it looks like one under the rules for `tier`.
 pub(crate) fn candidate(raw: &str, tier: Tier, at: usize) -> Option<FileRef> {
     candidate_in(raw, tier, at, WINDOWS)
 }

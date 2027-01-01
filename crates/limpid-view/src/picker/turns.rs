@@ -66,7 +66,8 @@ pub struct TurnPickerPage {
     /// The working directory the opened pages carry.
     dir: PathBuf,
     open_aside: OpenAside,
-    /// The row the page under the picker shows, when it shows only that.
+    /// The row of the response already open under the picker. `None` if the page
+    /// shows anything else as well.
     open_row: Option<usize>,
     outbox: Vec<WindowRequest>,
     closing: bool,
@@ -141,9 +142,9 @@ impl TurnPickerPage {
         }
     }
 
-    /// Start on `row`. With `open`, the page under the picker shows that
-    /// response, so choosing it goes back there: written again it could be a
-    /// second page, without the first one's comments.
+    /// Start with `row` selected. Set `open` if the page under the picker shows only
+    /// that response. Picking it then just closes the picker, because opening it
+    /// again could create a second page without the user's comments.
     pub fn at(mut self, row: usize, open: bool) -> Self {
         self.picker.jump_to(row);
         self.open_row = open.then_some(row);

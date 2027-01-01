@@ -1,6 +1,6 @@
-//! The picker drawn over a page: `:open` and `:recent` list files, `:ls`
-//! lists buffers, and `?` the responses of the session. A page that shows an
-//! overlay forwards input to it and polls it for what was chosen.
+//! The picker drawn over a page. `:open` and `:recent` list files, `:ls` lists
+//! buffers, and `?` lists the session's responses. The page passes its input to
+//! the picker and polls it for the user's choice.
 
 use crate::{
     nav::{
@@ -23,7 +23,7 @@ pub enum OverlayDone {
     Dismissed,
     /// The file picker chose a file.
     Open(PathBuf),
-    /// The response picker wrote a page to show.
+    /// The user picked a response. Show its page.
     Page(Handoff),
     /// A list chose its row.
     Row(ListKind, usize),
@@ -39,7 +39,7 @@ enum Shown {
 #[derive(Default)]
 pub struct Overlay {
     shown: Option<Shown>,
-    /// The list shown, or `None` for the other pickers.
+    /// Which list is showing. `None` for the file picker and the response picker.
     kind: Option<ListKind>,
     outcome: Rc<RefCell<Option<Picked>>>,
 }
@@ -162,7 +162,7 @@ impl Overlay {
         self.kind = Some(kind);
     }
 
-    /// `?`: the responses of the page's session.
+    /// Show the responses in the page's session.
     pub fn show_turns(&mut self, mut turns: TurnPickerPage, modifiers: ModifiersState) {
         turns.modifiers_changed(modifiers);
         self.outcome.borrow_mut().take();
@@ -170,8 +170,8 @@ impl Overlay {
         self.kind = None;
     }
 
-    /// The response picker carries out its own choices: it has finished when
-    /// it asks for a page or closes.
+    /// The response picker writes the chosen page itself. It is done when it asks to
+    /// open a page, or when it closes.
     fn poll_turns(turns: &mut TurnPickerPage) -> Option<OverlayDone> {
         for request in turns.take_requests() {
             if let WindowRequest::Open(handoff) = request {

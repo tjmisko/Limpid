@@ -273,8 +273,8 @@ impl Closer for WindowCloser {
     }
 }
 
-/// `config.toml` as it is now, for each new page; the last one that loaded
-/// while the file is broken.
+/// Reads `config.toml` again for each new page. If the file does not load, it
+/// returns the last settings that did.
 struct LiveSettings {
     file: Option<PathBuf>,
     last: RefCell<Settings>,

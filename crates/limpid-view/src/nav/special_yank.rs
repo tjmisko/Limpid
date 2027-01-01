@@ -1,5 +1,6 @@
-//! The `ctrl+y` menu: the code, URLs and paths of a block, one of them to
-//! yank. The page opens it and does the yanking.
+//! The `ctrl+y` menu, which lists the code, URLs and paths in a block. This
+//! module draws the menu and handles its keys. The page opens it and does the
+//! yanking.
 
 use super::{
     complete::popup::{Painter, footer},
@@ -13,13 +14,13 @@ use crate::{
 };
 use std::ops::Range;
 
-/// Most pieces shown at once.
+/// The most rows to show at once.
 const ROWS: usize = 10;
-/// Widest the menu gets, CSS px.
+/// The widest the menu can be, in CSS px.
 const MAX_WIDTH: f32 = 560.0;
-/// Space kept to the window's edges and to the block, CSS px.
+/// Space to leave around the menu, in CSS px.
 const MARGIN: f32 = 6.0;
-/// Most characters of a piece that are shaped; more never fit.
+/// How many characters of a piece to lay out. Longer text never fits in a row.
 const SHOWN_CHARS: usize = 300;
 
 /// What a key did to the menu.
@@ -28,11 +29,11 @@ pub enum MenuKey {
     Ignored,
     Moved,
     Close,
-    /// Yank this text and close.
+    /// Yank this text and close the menu.
     Yank(String),
 }
 
-/// Where the rows were last painted, for the mouse.
+/// Where the rows were last drawn, so that we can tell which one the mouse is on.
 #[derive(Debug, Clone, PartialEq)]
 struct Painted {
     rect: Rect,
@@ -45,13 +46,13 @@ struct Painted {
 pub struct Menu {
     pieces: Vec<String>,
     active: usize,
-    /// The first row in view.
+    /// The first visible row.
     top: usize,
     painted: Option<Painted>,
 }
 
 impl Menu {
-    /// A menu of `pieces`. `None` when there are none.
+    /// Create a menu, or return `None` if `pieces` is empty.
     pub fn new(pieces: Vec<String>) -> Option<Menu> {
         (!pieces.is_empty()).then_some(Menu {
             pieces,
@@ -61,8 +62,7 @@ impl Menu {
         })
     }
 
-    /// Handle one key. `toggle` is the text of the keys that open the menu,
-    /// which also close it.
+    /// Handle a key. `toggle` lists the keys that open the menu, which also close it.
     pub fn handle(&mut self, chord: &Chord, toggle: &[String]) -> MenuKey {
         if toggle.contains(&chord.to_string()) || (chord.ctrl && chord.key == "c") {
             return MenuKey::Close;
@@ -105,7 +105,7 @@ impl Menu {
         painted.rows.contains(&row).then_some(row)
     }
 
-    /// Highlight the row under the pointer. Returns whether that changed.
+    /// Highlight the row under the pointer. Returns whether the highlight moved.
     pub fn hover(&mut self, x: f32, y: f32) -> bool {
         let Some(row) = self.row_at(x, y).filter(|row| *row != self.active) else {
             return false;
@@ -114,7 +114,8 @@ impl Menu {
         true
     }
 
-    /// A click: yank the row under the pointer, or close when outside.
+    /// Handle a click. Yanks the row under the pointer, or closes the menu if the
+    /// click is outside it.
     pub fn click(&self, x: f32, y: f32) -> MenuKey {
         if let Some(row) = self.row_at(x, y) {
             return self.yank_row(row);
@@ -130,8 +131,8 @@ impl Menu {
         }
     }
 
-    /// Paint the menu below `block`, or above when there is no room below.
-    /// `window` is the width and height without the status bar.
+    /// Draw the menu below `block`, or above it if there is no room below. `window`
+    /// is the width and height of the window without the status bar.
     pub fn paint(
         &mut self,
         canvas: &mut Canvas,
@@ -158,7 +159,7 @@ impl Menu {
         if has_footer {
             shown = shown.min(fitting - 1);
         }
-        // Scroll no further than it takes to show the highlighted row.
+        // Scroll just enough to show the highlighted row.
         self.top = self
             .top
             .clamp((self.active + 1).saturating_sub(shown), self.active)
@@ -233,7 +234,7 @@ impl Menu {
     }
 }
 
-/// `piece` as a row shows it: on one line, and not much longer than fits.
+/// Return `piece` as one line of text, cut to a length that is enough for a row.
 fn shown_text(piece: &str) -> String {
     piece
         .chars()
@@ -242,8 +243,8 @@ fn shown_text(piece: &str) -> String {
         .collect()
 }
 
-/// Where a menu `w` by `h` goes: under `block`, else over it, else as low in
-/// the window as it fits.
+/// Choose where to put a menu of width `w` and height `h`. Try below `block`,
+/// then above it, then as low in the window as it fits.
 fn place(block: Rect, w: f32, h: f32, window: (f32, f32), margin: f32) -> Rect {
     let lowest = window.1 - margin - h;
     let below = block.bottom() + margin;

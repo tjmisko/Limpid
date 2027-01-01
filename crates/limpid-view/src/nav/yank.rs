@@ -202,10 +202,10 @@ impl Document {
     }
 }
 
-/// Longest piece named whole in the message after a yank, in characters.
+/// The longest piece to show in full in the "Yanked" message, in characters.
 const PIECE_LABEL_CHARS: usize = 60;
 
-/// How the message after a yank names `piece`.
+/// Return how the "Yanked" message names `piece`.
 pub fn piece_label(piece: &str) -> String {
     if piece.chars().count() <= PIECE_LABEL_CHARS {
         return piece.to_owned();
@@ -270,8 +270,8 @@ pub fn blocks_text(source: &str, ranges: &[Range<usize>]) -> String {
     finish(text)
 }
 
-/// `text`, which starts at `start`, without the indent and quote marks that
-/// the list items and quotes around it put before its later lines.
+/// Remove the indent and `>` marks that come from the lists and quotes around a
+/// block. `text` is the block's source, and it starts at `start` in `source`.
 pub fn outside_container(source: &str, start: usize, text: &str) -> String {
     let before = source.get(..start).unwrap_or("");
     let prefix = before.rsplit('\n').next().unwrap_or("");

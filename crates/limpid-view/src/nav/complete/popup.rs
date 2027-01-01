@@ -46,7 +46,7 @@ pub(crate) fn footer(
     Some(text)
 }
 
-/// Shapes the rows of a popup.
+/// Lays out the text of popup rows.
 pub(crate) struct Painter<'a> {
     pub fonts: &'a mut Fonts,
     pub theme: &'a Theme,

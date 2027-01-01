@@ -2395,8 +2395,8 @@ fn should_resize_an_open_editor_when_the_page_font_changes() {
         theme.font_size *= zoom;
         let mut doc = h.doc.clone();
         doc.blocks = h.fb.overlay(&h.doc.blocks);
-        // Narrower than the column at every zoom: a column that fits scales with
-        // the font and keeps its grid columns.
+        // Use a window narrower than the text column at every zoom. In a wider one the
+        // column grows with the font, so the editor always has the same columns.
         let layout = lay_out(&doc, 500.0, &theme, 1.0, &mut fonts);
         let src = h.fb.box_src().unwrap();
         heights.push(find_block(&layout.blocks, &src).unwrap().rect.h);

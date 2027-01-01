@@ -561,7 +561,7 @@ impl DocPage {
         }
     }
 
-    /// Where the pointer was last seen, measured like the document.
+    /// Return the last pointer position, in the document area's coordinates.
     pub(super) fn mouse_position(&self) -> Option<(f32, f32)> {
         self.mouse.position
     }

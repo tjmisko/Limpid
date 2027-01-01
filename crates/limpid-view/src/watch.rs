@@ -1,5 +1,6 @@
-//! Keeps an open page current: reloads it when its file changes, restyles it
-//! when the config changes, and starts the math helper for blocks that are not cached yet.
+//! Keeps an open page up to date. Reloads it when its file changes, restyles it
+//! when the config changes, and starts the math helper for blocks that are not
+//! cached yet.
 //!
 //! [`WatchedPage`] wraps a [`DocPage`] and is what the windows show. All of
 //! its work happens in [`Page::tick`], which the event loop calls while the
@@ -90,7 +91,7 @@ pub struct WatchedPage {
     page: DocPage,
     file: PathBuf,
     watcher: Watcher,
-    /// `config.toml`, whose look the page follows.
+    /// Watches `config.toml` for style changes.
     config: Option<Watcher>,
     settings: Settings,
     helpers: Helpers,
@@ -183,8 +184,8 @@ impl WatchedPage {
         changed
     }
 
-    /// Take the look the config now asks for. A config that does not load
-    /// (often a half-typed edit) is reported and the old look stays.
+    /// Apply the style from the config file. If the file does not load, show the
+    /// error and keep the old style. This often happens halfway through an edit.
     fn restyle(&mut self) -> bool {
         let Some(config) = &self.config else {
             return false;
@@ -413,9 +414,9 @@ mod tests {
         start + Duration::from_millis(millis)
     }
 
-    // Restyling from the config.
+    // Style changes from the config.
 
-    /// A page following a config that holds `config` and is then rewritten.
+    /// Open a page that watches a config file containing `config`.
     fn open_with_config(name: &str, config: &str) -> (PathBuf, WatchedPage) {
         let dir = scratch(name);
         let path = dir.join("doc.md");

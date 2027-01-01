@@ -1,9 +1,8 @@
-//! The pieces of a block worth copying on their own: inline code, URLs and
-//! file paths. The native viewer lists them on `ctrl+y`.
+//! Finds the parts of a block that are useful to copy on their own: inline code,
+//! URLs and file paths. The viewer lists them when you press `ctrl+y`.
 //!
-//! Paths are recognised as `gf` recognises them ([`crate::file_refs`]), but
-//! are not looked up on disk: a path that does not exist here can still be
-//! copied.
+//! File paths follow the same rules as `gf` ([`crate::file_refs`]), but we do not
+//! check that they exist, so you can copy a path from another machine.
 
 use crate::{
     doc::{Block, BlockKind, Doc, Inline, Mode, parse},
@@ -12,18 +11,18 @@ use crate::{
 };
 use std::{collections::HashSet, ops::Range};
 
-/// Punctuation that ends a sentence rather than a URL.
+/// Punctuation at the end of a URL that belongs to the sentence, not the URL.
 const URL_TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', '\'', '*'];
-/// Characters no URL holds, with the quotes and stops of other scripts that
-/// often follow one without a space.
+/// Characters that end a URL. This includes quotes and punctuation from other
+/// scripts, which often follow a URL without a space.
 const URL_STOPS: &str = "<>\"`|\\^“”‘’«»「」『』【】《》（），。、；：！？…";
-/// Quotes that may wrap a path in prose; `file_refs` strips the ASCII ones.
+/// Non-ASCII quotes to strip from around a path. `file_refs` strips ASCII ones.
 const WIDE_QUOTES: &[char] = &['“', '”', '‘', '’', '«', '»', '「', '」'];
 
-/// The pieces in the blocks at `stops` (source ranges of the focused block or
-/// the selected ones), in document order, each text once.
+/// Find the pieces in the blocks at `stops`, in document order and without
+/// duplicates. `stops` holds the source ranges of the focused or selected blocks.
 ///
-/// A reply or comment counts only when it is itself one of `stops`.
+/// Replies and comments are only searched if they are in `stops` themselves.
 pub fn collect(doc: &Doc, stops: &[Range<usize>]) -> Vec<String> {
     let mut pieces = Pieces::default();
     for stop in stops {
@@ -38,9 +37,9 @@ pub fn collect(doc: &Doc, stops: &[Range<usize>]) -> Vec<String> {
     pieces.found
 }
 
-/// The text of the reply or comment at exactly `stop`. One that is not saved
-/// has an empty range inside the block it is about, so overlap cannot tell
-/// the two apart.
+/// Return the text of the reply or comment at exactly `stop`. An unsaved one has
+/// an empty range inside the block it is about, so checking for overlap would
+/// match both.
 fn annotation_text<'a>(blocks: &'a [Block], stop: &Range<usize>) -> Option<&'a str> {
     blocks.iter().find_map(|block| match &block.kind {
         BlockKind::Annotation { text, .. } => (block.src == *stop).then_some(text.as_str()),
@@ -77,7 +76,7 @@ impl Pieces {
                 }
                 BlockKind::Code { text, .. } => self.scan_code(text),
                 BlockKind::List { items, .. } => {
-                    // An item with no text is focused by its list's range.
+                    // A list item with no text has the same source range as its list.
                     let empty_item = items.iter().any(|item| item.blocks.is_empty());
                     if empty_item && block.src == *stop {
                         continue;
@@ -113,7 +112,7 @@ impl Pieces {
     }
 
     fn scan_inlines(&mut self, inlines: &[Inline]) {
-        // The parser may split one word over several texts.
+        // The parser can split one word into several text events.
         let mut text = String::new();
         for inline in inlines {
             if let Inline::Text(part) = inline {
@@ -142,8 +141,8 @@ impl Pieces {
         self.scan_prose(&text);
     }
 
-    /// A link or image target, as written. Places in this page are no use
-    /// elsewhere, and the parser turns an unsafe target into `#`.
+    /// Add the target of a link or image. Skip `#anchor` links, which only work
+    /// inside this page. The parser also replaces unsafe targets with `#`.
     fn add_target(&mut self, href: &str) {
         if !href.starts_with('#') {
             self.add(href);
@@ -174,14 +173,14 @@ impl Pieces {
         }
     }
 
-    /// Only the URLs: tag names and attributes look like paths.
+    /// Only look for URLs. Tag names and attributes would look like paths.
     fn scan_html(&mut self, html: &str) {
         for word in html.split_whitespace() {
             self.scan_word(word, &mut |_, _| {});
         }
     }
 
-    /// Add the URLs in `word` and hand the text around them to `scan_rest`.
+    /// Add the URLs in `word`, and pass the text around them to `scan_rest`.
     fn scan_word(&mut self, word: &str, scan_rest: &mut dyn FnMut(&mut Self, &str)) {
         let mut rest = word;
         while let Some(url) = find_url(rest) {
@@ -196,8 +195,8 @@ impl Pieces {
         let Some(found) = candidate(raw, tier, 0) else {
             return;
         };
-        // `gf` drops what is not on disk. Nothing does here, so leave out
-        // comment markers (`//`) and fractions (`1.5/2.0`).
+        // `gf` ignores anything that is not a real file. We do not check the disk, so
+        // skip things that only look like paths: `//` and fractions like `1.5/2.0`.
         if found.path.starts_with("//") || !found.path.contains(char::is_alphabetic) {
             return;
         }
@@ -205,7 +204,7 @@ impl Pieces {
     }
 }
 
-/// The first URL in `text`: `scheme://…` or `www.…`.
+/// Find the first URL in `text`. It starts with `scheme://` or `www.`.
 fn find_url(text: &str) -> Option<Range<usize>> {
     let mut from = 0;
     while let Some((start, body)) = url_start(text, from) {
@@ -218,8 +217,8 @@ fn find_url(text: &str) -> Option<Range<usize>> {
     None
 }
 
-/// Where the next URL at or after `from` may start, and where the part after
-/// `://` or `www.` starts.
+/// Find the next possible URL at or after `from`. Returns where it starts, and
+/// where the part after `://` or `www.` starts.
 fn url_start(text: &str, from: usize) -> Option<(usize, usize)> {
     let scheme = text[from..].match_indices("://").find_map(|(at, mark)| {
         let head = &text[from..from + at];
@@ -240,8 +239,8 @@ fn url_start(text: &str, from: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// Where the URL from `start` ends: before a character no URL holds, a
-/// bracket it did not open, and trailing punctuation.
+/// Find where the URL at `start` ends. It stops at a character that cannot be in
+/// a URL or at an unmatched closing bracket, and drops trailing punctuation.
 fn url_end(text: &str, start: usize, body: usize) -> usize {
     let quoted = text[..start].ends_with('\'');
     let mut open = Vec::new();
@@ -283,7 +282,7 @@ mod tests {
         parse(markdown, Mode::File, &Settings::default())
     }
 
-    /// The pieces of the whole of `markdown`.
+    /// Return the pieces in all of `markdown`.
     fn pieces(markdown: &str) -> Vec<String> {
         let doc = doc(markdown);
         let stops: Vec<_> = doc.blocks.iter().map(|block| block.src.clone()).collect();
@@ -481,7 +480,7 @@ mod tests {
     fn should_take_a_comment_only_when_it_is_focused_itself() {
         let mut doc = doc("before `a` after\n");
         let target = doc.blocks[0].src.clone();
-        // An unsaved comment sits at an empty range inside its block.
+        // An unsaved comment has an empty range inside the block it is about.
         let note = 5..5;
         doc.blocks.push(Block {
             kind: BlockKind::Annotation {

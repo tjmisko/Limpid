@@ -1,5 +1,5 @@
-//! The page's side of the `ctrl+y` menu: what it lists, where it opens and
-//! what a choice yanks.
+//! Connects the `ctrl+y` menu to the page: finds what to list, places the menu
+//! by the focused block, and yanks the choice.
 
 use super::*;
 use crate::{
@@ -13,7 +13,7 @@ use limpid_core::yank_pieces;
 use winit::event::MouseButton;
 
 impl DocPage {
-    /// List the pieces in the blocks at `stops`.
+    /// Open the menu for the blocks at `stops`.
     pub(super) fn open_special_yank(&mut self, stops: &[Range<usize>]) {
         let pieces = yank_pieces::collect(&self.doc, stops);
         let Some(menu) = Menu::new(pieces) else {
@@ -23,7 +23,7 @@ impl DocPage {
         self.special_yank = Some(menu);
     }
 
-    /// The focused block in window coordinates.
+    /// Return the focused block's rectangle in window coordinates.
     fn focused_rect(&self) -> Rect {
         self.layout
             .as_ref()
@@ -88,7 +88,7 @@ impl DocPage {
         if self.special_yank.is_none() {
             return;
         }
-        // Found anew each time: a resize or a reload moves the block.
+        // Look the block up on every paint, because a resize or reload can move it.
         let block = self.focused_rect();
         let window = (self.viewport_width, self.viewport_height);
         let Some(menu) = self.special_yank.as_mut() else {
@@ -267,7 +267,7 @@ mod tests {
         let mut world = World::new(EXAMPLE);
         world.press(&["ctrl+y"]);
         let block = world.page.focused_rect();
-        // The first row starts just under the block.
+        // The first row is just below the block.
         let (x, y) = (block.x + 30.0, block.bottom() + 20.0);
         world.page.pointer_at(PointerEvent::Moved { x, y }, 0);
         world.page.pointer_at(left(ElementState::Pressed), 0);
@@ -297,7 +297,7 @@ mod tests {
         assert!(menu.hover(block.x + 60.0, block.bottom() + 90.0));
     }
 
-    /// `LIMPID_MENU_PNG=/path.png` also writes the picture there.
+    /// If `LIMPID_MENU_PNG` is set to a path, save the picture there.
     #[test]
     fn should_draw_the_menu_over_the_page_when_it_is_open() {
         let mut world = World::new(EXAMPLE);

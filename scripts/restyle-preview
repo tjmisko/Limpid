@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Build the viewer from this worktree and show FILE in a preview window of its
-# own, replacing the previous preview. Your installed viewer is not touched.
+# Build the viewer from this worktree and open FILE in a preview window. This
+# closes the previous preview. It does not touch your installed viewer.
 #
 #   scripts/restyle-preview FILE.md
 #   scripts/restyle-preview --stop
 #
-# A change to [style] or [view] in config.toml needs no rebuild: open windows
-# follow the file.
+# You do not need this for changes to [style] or [view] in config.toml. Open
+# windows pick those up by themselves.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 preview="$root/target/preview"
 viewer="$preview/limpid-view"
 
-# The preview's process id, when the recorded one is still this program.
+# Print the preview's process id if it is still running. Checks the program
+# too, in case another process now has that id.
 running() {
   local pid
   pid="$(cat "$preview/pid" 2>/dev/null)" || return 0
@@ -21,7 +22,8 @@ running() {
   echo "$pid"
 }
 
-# On SIGTERM a viewer saves its page and exits; one that cannot save stays.
+# SIGTERM makes the viewer save its page and exit. If it cannot save, it stays
+# open.
 stop() {
   local pid deadline=$((SECONDS + 10))
   pid="$(running)"
@@ -47,7 +49,8 @@ fi
 page="$(realpath "$1")"
 cd "$root"
 
-# Without a size, a command new to the host waits to run alone.
+# Commodore runs a command of unknown size on its own, which means a long wait.
+# These sizes avoid that.
 commodore run --intent "preview a restyle" --mem 2G --disk 1G --time 30s \
   --needs "os=linux,arch=$(uname -m)" --out target/debug/limpid-view -- \
   cargo build -p limpid-view --bin limpid-view
@@ -56,8 +59,8 @@ mkdir -p "$preview"
 cp "$root/.commodore/out/latest/target/debug/limpid-view" "$viewer.new"
 stop
 mv -f "$viewer.new" "$viewer"
-# Not a Commodore task: those cannot reach the desktop.
-# setsid may fork, so the new session records its own process id.
+# Commodore tasks cannot open windows, so start the preview directly. setsid
+# may fork, so the new process writes its own id to the file.
 setsid bash -c 'echo $$ >|"$1"; exec "$2" --separate "$3"' _ \
   "$preview/pid" "$viewer" "$page" </dev/null >|"$preview/log" 2>&1 &
 sleep 1

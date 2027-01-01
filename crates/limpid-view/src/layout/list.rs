@@ -71,8 +71,9 @@ pub fn lay_items(
             }
         };
         let src = item_source(&item.blocks, &list.src);
-        // The cursor is a source range, so an item that is only a code block
-        // leaves the stop to the block.
+        // The cursor is stored as a source range. If an item holds only a code block,
+        // both have the same range and `j` would get stuck, so only the code block
+        // takes the focus.
         let stop = !children.iter().any(|child| child.stop && child.src == src);
         laid.push(LaidBlock {
             index,

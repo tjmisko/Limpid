@@ -1,9 +1,10 @@
-//! Every response of the session an open page came from, for the `?` picker.
+//! Lists every response in the agent session that a page came from. The viewer
+//! shows this list when you press `?`.
 //!
-//! A page's meta names its agent and session, and that is enough to find the
-//! session's own transcript. It is read anew each time, so responses that
-//! came after the page was written are listed. The index `/read ?` once
-//! wrote is the fallback for a session whose transcript is gone.
+//! The page's `.meta.json` file names the agent and the session. We use them to
+//! find the session's transcript, and read it again each time so that the list
+//! includes responses newer than the page. If the transcript is gone, we use the
+//! index that the last `/read ?` saved.
 
 use crate::{
     agent_page::PageMeta,
@@ -23,26 +24,26 @@ use std::{
     time::SystemTime,
 };
 
-/// The responses of a page's session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTurns {
     pub index: TurnIndex,
-    /// The row the page shows, the newest one for a page of several.
+    /// The row of the response on the page. If the page shows several responses,
+    /// this is the newest of them.
     pub shown: Option<usize>,
-    /// The page shows that one response and nothing else.
+    /// Whether the page shows exactly one response.
     pub single: bool,
 }
 
-/// Why a page has no list of responses.
+/// Why we cannot list responses for a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoTurns {
-    /// A file, standard input or command output.
+    /// The page is a file, standard input or command output.
     NotAResponse,
-    /// The page came over the SSH bridge.
+    /// The page came from another machine over the SSH bridge.
     OtherMachine,
-    /// Neither a transcript nor an index that can be read.
+    /// We found neither a transcript nor a saved index that we can read.
     NoSession,
-    /// The session was found and holds no response.
+    /// We found the session, but it has no responses.
     Empty,
 }
 
@@ -57,8 +58,8 @@ impl fmt::Display for NoTurns {
     }
 }
 
-/// The responses of the session `page` came from, newest first. Reads the
-/// whole transcript, so call it off the UI thread.
+/// List the responses in the session that `page` came from, newest first. This
+/// reads the whole transcript, so do not call it on the UI thread.
 pub fn for_page(page: &Path, paths: &Paths) -> Result<SessionTurns, NoTurns> {
     if !is_agent_page(page) {
         return Err(NoTurns::NotAResponse);
@@ -102,10 +103,11 @@ fn find_index(meta: &PageMeta, paths: &Paths) -> Result<TurnIndex, NoTurns> {
     })
 }
 
-/// The index built now from the session's transcript.
+/// Build the index from the session's transcript.
 fn live_index(meta: &PageMeta, paths: &Paths) -> Option<TurnIndex> {
     let transcript = find_transcript(meta, paths.home.as_deref())?;
-    // The agent may be writing the last line, so it can end inside a character.
+    // The agent may still be writing the last line, so the file can end partway
+    // through a character.
     let bytes = std::fs::read(&transcript).ok()?;
     let (turns, model) = parse(&meta.agent, &String::from_utf8_lossy(&bytes))?;
     Some(TurnIndex {
@@ -123,14 +125,15 @@ fn live_index(meta: &PageMeta, paths: &Paths) -> Option<TurnIndex> {
     })
 }
 
-/// The index the last `/read ?` of this session wrote.
+/// Load the index that the last `/read ?` saved for this session.
 fn written_index(meta: &PageMeta, paths: &Paths) -> Option<TurnIndex> {
     let session = meta.session_id.as_deref().filter(|id| !id.is_empty())?;
     let path = index_path(&paths.cache_dir()?, &meta.agent, Some(session));
     TurnIndex::load(&path).ok()
 }
 
-/// The transcript the page was written from, else the session's own file.
+/// Find the transcript the page was written from. If that file is gone, look for
+/// the session's transcript in the agent's own directory.
 fn find_transcript(meta: &PageMeta, home: Option<&Path>) -> Option<PathBuf> {
     if let Some(source) = meta.source.as_ref().filter(|source| source.is_file()) {
         return Some(source.clone());
@@ -143,7 +146,7 @@ fn find_transcript(meta: &PageMeta, home: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-/// `~/.pi/agent/sessions/<directory>/<time>_<session>.jsonl`.
+/// Look for `~/.pi/agent/sessions/<directory>/<time>_<session>.jsonl`.
 fn find_pi_transcript(home: &Path, session: &str) -> Option<PathBuf> {
     if session.is_empty() {
         return None;
@@ -185,11 +188,12 @@ fn is_single(meta: &PageMeta) -> bool {
     matches!(spec::parse(&meta.turn_spec), Ok(TurnSpec::Single(_)))
 }
 
-/// The row of the response the page with `meta` and `markdown` shows. The
-/// turn spec counts from the newest response, so it is stale once another
-/// arrives: a single response is known by its text. A page of several, or one
-/// whose text was edited, goes by the time, or the position and first line,
-/// of its newest response.
+/// Find the row of the response that the page shows.
+///
+/// The page's turn number counts back from the newest response, so it is wrong
+/// once another response arrives. We match a single response by its text instead.
+/// If the page shows several responses, or its text was edited, we match the
+/// newest response by its time, or by its position and first line.
 fn row_of(index: &TurnIndex, meta: &PageMeta, markdown: &str) -> Option<usize> {
     let same_time = |turn: &IndexedTurn| meta.turn_at.is_some() && turn.at == meta.turn_at;
     let ordinal = meta
@@ -200,7 +204,7 @@ fn row_of(index: &TurnIndex, meta: &PageMeta, markdown: &str) -> Option<usize> {
         let rows: Vec<usize> = (0..index.turns.len())
             .filter(|&row| index.turns[row].response.trim() == markdown.trim())
             .collect();
-        // Short responses ("Done.") repeat.
+        // Short responses such as "Done." can appear more than once.
         let row = rows
             .iter()
             .find(|&&row| same_time(&index.turns[row]))
@@ -248,7 +252,7 @@ mod tests {
             Self { dir, paths }
         }
 
-        /// A page for `spec` of `turns`, as `limpid-core AGENT` writes it.
+        /// Write a page for `spec` of `turns`, as `limpid-core AGENT` does.
         fn page(
             &self,
             agent: &str,
@@ -448,7 +452,7 @@ mod tests {
         world.claude_transcript(&[turn("one"), turn("two")]);
         let found = for_page(&page, &world.paths).unwrap();
         assert_eq!(found.shown, Some(1));
-        // A meta with no session at all.
+        // The metadata names no session.
         world.write("cache/limpid/claude-1.meta.json", r#"{"agent":"claude"}"#);
         assert_eq!(for_page(&page, &world.paths), Err(NoTurns::NoSession));
         world.write("cache/limpid/claude-1.meta.json", "{not json");
@@ -516,7 +520,7 @@ mod tests {
         let source = world.write("export.json", &export.to_string());
         let page = world.page("opencode", &[turn("one")], "0", Some(source.clone()));
         assert_eq!(for_page(&page, &world.paths).unwrap().shown, Some(0));
-        // The usual opencode page is read from a pipe and records no file.
+        // opencode pages usually come from a pipe, so they record no file.
         fs::remove_file(source).unwrap();
         assert_eq!(for_page(&page, &world.paths), Err(NoTurns::NoSession));
     }

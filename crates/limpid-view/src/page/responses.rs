@@ -1,5 +1,5 @@
-//! `?` on an agent response: find the other responses of its session on a
-//! worker thread, then draw the picker of `/read ?` over the page.
+//! Handles `?` on an agent response. A worker thread finds the other responses in
+//! the session, then the page shows them in the same picker as `/read ?`.
 
 use super::*;
 use crate::picker::turns::{TurnPickerPage, TurnPickerSetup, unix_now};
@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-/// How long a search runs before the page says that it does.
+/// How long to search before telling the user that we are still looking.
 const SLOW_SEARCH: Duration = Duration::from_millis(250);
 
 type Found = Result<SessionTurns, NoTurns>;
@@ -23,10 +23,10 @@ struct Running {
     announced: bool,
 }
 
-/// The search for the session's responses; at most one runs.
+/// The search for the session's responses. Only one runs at a time.
 pub(super) struct ResponseSearch {
     running: Option<Running>,
-    /// Where sessions and pages are; tests use their own directories.
+    /// Where to look for sessions and pages. Tests use their own directories.
     pub(super) paths: Paths,
 }
 
@@ -48,7 +48,7 @@ impl ResponseSearch {
         let (sender, receiver) = channel();
         let paths = self.paths.clone();
         thread::spawn(move || {
-            // The page may be gone by now; nobody is left to tell.
+            // If the page has closed, nobody needs the result.
             let _ = sender.send(session_turns::for_page(&page, &paths));
             if let Some(waker) = waker {
                 waker();
@@ -61,7 +61,7 @@ impl ResponseSearch {
         });
     }
 
-    /// Forget the search; its result goes nowhere.
+    /// Stop waiting for the search and ignore its result.
     pub(super) fn cancel(&mut self) {
         self.running = None;
     }
@@ -76,7 +76,7 @@ impl ResponseSearch {
         Some(found)
     }
 
-    /// Whether the search has just become slow enough to mention.
+    /// Whether the search just passed [`SLOW_SEARCH`]. Only true once per search.
     fn became_slow(&mut self) -> bool {
         let Some(running) = self.running.as_mut() else {
             return false;
@@ -90,7 +90,7 @@ impl ResponseSearch {
 }
 
 impl DocPage {
-    /// `?`: look for the responses of this page's session.
+    /// Start looking for the responses in this page's session.
     pub(super) fn find_responses(&mut self) {
         if self.overlay.is_open() || self.responses.busy() {
             return;
@@ -102,8 +102,7 @@ impl DocPage {
         self.responses.start(path, self.loader.waker());
     }
 
-    /// Show the picker once the search is done. Returns whether the page
-    /// changed.
+    /// Show the picker when the search is done. Returns whether the page changed.
     pub(super) fn poll_responses(&mut self) -> bool {
         let Some(found) = self.responses.poll() else {
             let slow = self.responses.became_slow();
@@ -112,7 +111,7 @@ impl DocPage {
             }
             return slow;
         };
-        // The mouse opened something else meanwhile.
+        // The user opened something else with the mouse while we searched.
         if self.overlay.is_open() || self.box_open() {
             return false;
         }
@@ -123,13 +122,13 @@ impl DocPage {
         true
     }
 
-    /// People press `?` for help, so say where that is.
+    /// Many people press `?` for help, so the message mentions `:help`.
     fn refuse_responses(&mut self, reason: NoTurns) {
         self.flash(format!("{reason} (:help lists the keys)"));
     }
 
     fn show_responses(&mut self, found: SessionTurns) {
-        // Drop the search's own message, which would show again after Esc.
+        // Clear the "Finding" message, or it would show again after Esc.
         let now = self.now_ms();
         self.nav.flash("", now);
         let setup = TurnPickerSetup {
@@ -187,7 +186,7 @@ mod tests {
             Self { dir, paths }
         }
 
-        /// The session's transcript, holding `responses`.
+        /// Write a transcript that holds `responses`.
         fn session(&self, responses: &[&str]) {
             let directory = self.dir.join("home/.claude/projects/-work");
             std::fs::create_dir_all(&directory).unwrap();
@@ -199,7 +198,7 @@ mod tests {
             std::fs::write(directory.join(format!("{SESSION}.jsonl")), lines.join("\n")).unwrap();
         }
 
-        /// The file `/read SPEC` writes while the session holds `responses`.
+        /// Write the page that `/read SPEC` would, for a session with `responses`.
         fn read(&self, responses: &[&str], spec: &str) -> PathBuf {
             let turns: Vec<Turn> = responses
                 .iter()
@@ -259,7 +258,7 @@ mod tests {
         finish_search(page);
     }
 
-    /// One key for the picker.
+    /// Send one key to the picker.
     fn pick(page: &mut DocPage, key: &str) {
         let picker = page.overlay.turns_mut().expect("the response picker");
         picker.key_input(&KeyInput::named(key));

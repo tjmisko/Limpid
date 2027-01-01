@@ -59,7 +59,7 @@ pub enum Action {
     Visual,
     Yank,
     YankPage,
-    /// List the code, URLs and paths of the focused block, to yank one.
+    /// List the code, URLs and paths in the focused block so you can yank one.
     SpecialYank,
     CopyFeedback,
     ZoomIn,
@@ -72,7 +72,7 @@ pub enum Action {
     /// Back and forward through the jumplist (vim's `ctrl+o`, `ctrl+i`).
     JumpBack,
     JumpForward,
-    /// List the responses of the session this page came from.
+    /// List the other responses in the page's session.
     Responses,
     Help,
     Clear,
@@ -81,8 +81,8 @@ pub enum Action {
     PickOption(u8),
 }
 
-/// Every action a user can bind, with its config name and default keys; an
-/// empty default leaves it without a key.
+/// Every action a user can bind, with its config name and default keys. An empty
+/// default means the action has no key.
 const TABLE: &[(Action, &str, &str)] = &[
     (Action::NextBlock, "next_block", "j, down"),
     (Action::PrevBlock, "prev_block", "k, up"),
@@ -139,7 +139,7 @@ const TABLE: &[(Action, &str, &str)] = &[
     (Action::JumpBack, "jump_back", "ctrl+o"),
     (Action::JumpForward, "jump_forward", "ctrl+i"),
     (Action::Responses, "responses", "?"),
-    // Reached with `:help`.
+    // No default key. `:help` opens it.
     (Action::Help, "help", ""),
     (Action::Clear, "clear", "escape"),
 ];
@@ -623,8 +623,8 @@ fn parse_alternatives(text: &str) -> Result<Vec<Sequence>, String> {
     Ok(sequences)
 }
 
-/// `?` was the help key before the response picker took it, so a config may
-/// name it for another action. That action keeps it.
+/// `?` used to open help, so a config may already bind it to another action. If
+/// so, drop it from the response list and let that action keep it.
 fn yield_responses_key(bindings: &mut Vec<(Sequence, Action)>) {
     let (default, others): (Vec<_>, Vec<_>) = std::mem::take(bindings)
         .into_iter()
