@@ -2018,7 +2018,8 @@ impl DocPage {
                 scroll,
                 hint: &hint,
             };
-            help::paint(canvas, &mut fonts, &self.theme, scale, bar, &view);
+            let shown = help::paint(canvas, &mut fonts, &self.theme, scale, bar, &view);
+            self.nav.help_painted(shown);
         }
         self.paint_menu(canvas, scale);
         self.paint_special_yank(canvas, scale);

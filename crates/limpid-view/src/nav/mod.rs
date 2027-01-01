@@ -268,7 +268,7 @@ pub struct Nav {
     /// The window's argument list entry and length, shown as `[2/5]`.
     arg_position: Option<(usize, usize)>,
     operator: Option<Operator>,
-    /// First visible row of the key reference.
+    /// The line at the top of the key reference.
     help_scroll: usize,
 }
 
@@ -590,6 +590,11 @@ impl Nav {
         (self.mode == Mode::Help).then(|| (help::rows(&self.keymap), self.help_scroll))
     }
 
+    /// Keep the scroll the key reference was painted at.
+    pub fn help_painted(&mut self, scroll: usize) {
+        self.help_scroll = scroll;
+    }
+
     /// The footer of the key reference, naming the keys that close it.
     pub fn help_hint(&self) -> String {
         help::hint(&self.keymap.bindings_of(Action::Help))
@@ -704,7 +709,7 @@ impl Nav {
         match self.mode {
             Mode::Page => self.page_key(input, now_ms, env, io, &mut out),
             Mode::Search | Mode::Command => self.line_key(input, now_ms, env, io, &mut out),
-            Mode::Help => self.help_key(input, &mut out),
+            Mode::Help => self.help_key(input, now_ms, &mut out),
         }
         out
     }
@@ -1011,14 +1016,19 @@ impl Nav {
         self.keymap.reset();
     }
 
-    fn help_key(&mut self, input: &KeyInput, out: &mut Outcome) {
-        let rows = help::rows(&self.keymap).len();
-        let close = self.keymap.bindings_of(Action::Help);
-        match help::handle(&input.chord, &mut self.help_scroll, rows, &close) {
+    fn help_key(&mut self, input: &KeyInput, now_ms: u64, out: &mut Outcome) {
+        match help::handle(
+            &input.chord,
+            &mut self.help_scroll,
+            &mut self.keymap,
+            now_ms,
+        ) {
             help::HelpKey::Ignored => {}
             help::HelpKey::Moved => out.redraw = true,
+            help::HelpKey::Zoom(step) => out.requests.push(Request::Zoom(step)),
             help::HelpKey::Close => {
                 self.mode = Mode::Page;
+                self.keymap.reset();
                 out.redraw = true;
             }
         }
@@ -2116,6 +2126,8 @@ mod tests {
         open_help(&mut world);
         assert_eq!(world.nav.state(), StateName::Help);
         assert_eq!(world.nav.help_hint(), "Esc to close");
+        let (rows, _) = world.nav.help_view().unwrap();
+        assert!(rows.iter().any(|row| row.what == "This list"));
         world.press("escape");
         assert_eq!(world.nav.state(), StateName::Page);
         assert!(world.nav.help_view().is_none());
@@ -2149,10 +2161,7 @@ mod tests {
         let mut world = World::with_keys("a\n", 600.0, &keys);
         world.press("f3");
         let (rows, _) = world.nav.help_view().unwrap();
-        let row = rows
-            .iter()
-            .find(|row| row.what == "Toggle this keymap")
-            .unwrap();
+        let row = rows.iter().find(|row| row.what == "This list").unwrap();
         assert_eq!(row.keys, "F3");
         assert_eq!(world.nav.help_hint(), "F3 or Esc to close");
         world.press("f3");
@@ -2178,7 +2187,7 @@ mod tests {
         let (rows, _) = world.nav.help_view().unwrap();
         let row = rows
             .iter()
-            .find(|row| row.what == "Toggle the file path bar")
+            .find(|row| row.what == "Path bar")
             .expect("a row for the path bar");
         assert_eq!(row.keys, "F8");
     }

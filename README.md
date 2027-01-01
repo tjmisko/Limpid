@@ -296,6 +296,10 @@ the edge that hides text fades. `:help` (or `:h`) lists every key. Every key
 can be remapped under `[view.keys]`; `help` has no key until you give it one
 there.
 
+The key list in the viewer shows the first key of each action. These work too:
+`o` comments like `c`, `Ctrl-z` undoes like `u`, `Ctrl-r` and `Ctrl-Shift-z`
+redo like `U`, and `=` zooms in like `+`. The list zooms with the page.
+
 Copies go to the system clipboard. `yy` copies a block, `yG` copies from the
 cursor to the end, and `yas` / `yis` copy the section with / without its
 heading. Copies include your replies and
