@@ -70,11 +70,15 @@ pub fn lay_items(
                 Marker::Text(Box::new(marker_text(cx, &label, flow)))
             }
         };
+        let src = item_source(&item.blocks, &list.src);
+        // The cursor is a source range, so an item that is only a code block
+        // leaves the stop to the block.
+        let stop = !children.iter().any(|child| child.stop && child.src == src);
         laid.push(LaidBlock {
             index,
-            src: item_source(&item.blocks, &list.src),
+            src,
             rect: Rect::new(flow.x, item_y, flow.width, content_bottom - item_y),
-            stop: true,
+            stop,
             content: Content::Item { marker, children },
             depth: flow.depth,
         });
@@ -259,6 +263,57 @@ mod tests {
         assert_eq!(innermost.children()[0].rect.x, 52.0);
         // Every item at every depth is a stop.
         assert_eq!(layout.stops().count(), 3);
+    }
+
+    fn stop_starts(markdown: &str) -> Vec<String> {
+        layout(markdown)
+            .stops()
+            .map(|stop| {
+                let text = &markdown[stop.src.clone()];
+                text.lines().next().unwrap_or("").to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_stop_on_code_when_it_is_inside_another_block() {
+        for (markdown, expected) in [
+            ("- a\n\n  ```\n  x\n  ```\n- b\n", vec!["a", "```", "b"]),
+            ("- a\n\n  ```rs\n  x\n  ```\n", vec!["a", "```rs"]),
+            (
+                "- a\n  - b\n\n    ```\n    x\n    ```\n",
+                vec!["a", "b", "```"],
+            ),
+            ("> a\n>\n> ```\n> x\n> ```\n", vec!["> a", "```"]),
+            (
+                "> [!NOTE]\n> a\n>\n> ```\n> x\n> ```\n",
+                vec!["> [!NOTE]", "```"],
+            ),
+            (
+                "p[^1]\n\n[^1]: a\n\n    ```\n    x\n    ```\n",
+                vec!["p[^1]", "```"],
+            ),
+        ] {
+            assert_eq!(stop_starts(markdown), expected, "{markdown:?}");
+        }
+    }
+
+    #[test]
+    fn should_stop_on_tables_and_diagrams_when_they_are_inside_an_item() {
+        assert_eq!(
+            stop_starts(
+                "- a\n\n  | h |\n  |---|\n  | c |\n\n  ```mermaid\n  graph TD; A-->B\n  ```\n"
+            ),
+            ["a", "| h |", "```mermaid"]
+        );
+    }
+
+    #[test]
+    fn should_stop_once_when_an_item_is_only_a_code_block() {
+        assert_eq!(
+            stop_starts("- a\n- ```\n  x\n  ```\n- b\n"),
+            ["a", "```", "b"]
+        );
     }
 
     #[test]

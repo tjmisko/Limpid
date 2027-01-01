@@ -340,7 +340,7 @@ impl FileRevision {
                     }
                     let indent = list_indent(source, *start);
                     operations.push(Op::Insert {
-                        at: *byte_end,
+                        at: after_quote(source, *start, *byte_end),
                         text: format!("\n\n{}", indented(&comment_block(text), indent, true)),
                     });
                 }
@@ -486,21 +486,37 @@ fn comment_block(text: &str) -> String {
 
 /// How far a comment about the block starting at `start` is indented: the
 /// width of the list markers and spaces before it on its line, so a comment
-/// on a list item stays inside the item. Zero at the left margin and inside
-/// quotes.
+/// on a list item stays inside the item. Inside a quote, the comment goes
+/// after the quote, so only what comes before the quote mark counts.
 fn list_indent(source: &str, start: usize) -> usize {
     let Some(before) = source.get(..start) else {
         return 0;
     };
     let line = before.rsplit('\n').next().unwrap_or("");
-    if line.contains('>') {
-        return 0;
-    }
+    let line = line.split('>').next().unwrap_or("");
     let marker = ["[ ] ", "[x] ", "[X] "]
         .iter()
         .find(|marker| line.ends_with(*marker))
         .map_or(0, |marker| marker.len());
     line.len() - marker
+}
+
+/// Where a comment about the block at `start..end` goes: `end`, or after the
+/// quote the block is in, since a comment there would cut the quote in two.
+fn after_quote(source: &str, start: usize, end: usize) -> usize {
+    let before = source.get(..start).unwrap_or("");
+    if start > end || !before.rsplit('\n').next().unwrap_or("").contains('>') {
+        return end;
+    }
+    // `end` may already be past the block's last newline.
+    let mut at = end - usize::from(source[..end].ends_with('\n'));
+    at += source[at..].find('\n').unwrap_or(source.len() - at);
+    while let Some(rest) = source[at..].strip_prefix('\n')
+        && rest.trim_start_matches([' ', '\t']).starts_with('>')
+    {
+        at += 1 + rest.find('\n').unwrap_or(rest.len());
+    }
+    at
 }
 
 /// `text` with `indent` spaces before every line that has text, the first
@@ -1272,6 +1288,37 @@ mod tests {
             "- one\n- two\n\n  <!-- limpid comment\n  first\n\n  second\n  -->\n\n- three\n"
         );
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn puts_a_comment_after_the_quote_when_it_is_about_a_block_in_one() {
+        for (source, expected) in [
+            (
+                "> a\n>\n> ```\n> x\n> ```\n>\n> b\n\nafter\n",
+                "> a\n>\n> ```\n> x\n> ```\n>\n> b\n\n<!-- limpid comment\nnote\n-->\n\n\nafter\n",
+            ),
+            (
+                "- > ```\n  > x\n  > ```\n  > b\n- two\n",
+                "- > ```\n  > x\n  > ```\n  > b\n\n  <!-- limpid comment\n  note\n  -->\n\n- two\n",
+            ),
+        ] {
+            let path = std::env::temp_dir().join(format!(
+                "limpid-quote-comment-{}-{:?}.md",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            fs::write(&path, source).unwrap();
+            let revision = FileRevision::open(&path).unwrap();
+            revision
+                .apply(&[FileEdit::Comment {
+                    start: source.find("```").unwrap(),
+                    byte_end: source.rfind("```").unwrap() + 3,
+                    text: "note".into(),
+                }])
+                .unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+            fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

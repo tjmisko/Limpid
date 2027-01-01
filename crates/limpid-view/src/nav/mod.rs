@@ -941,8 +941,11 @@ impl Nav {
             .cursor
             .stop(env.layout)
             .filter(|stop| stop.kind == StopKind::Special)
-            .and_then(|stop| env.doc.source.get(stop.src))
-            .and_then(command::shell_block);
+            .and_then(|stop| {
+                let text = env.doc.source.get(stop.src.clone())?;
+                let text = yank::outside_container(&env.doc.source, stop.src.start, text);
+                command::shell_block(&text)
+            });
         self.open_prompt(Mode::Command);
         self.line.insert("!");
         if let Some(staged) = staged {
@@ -2835,6 +2838,97 @@ mod tests {
         assert_eq!(world.clipboard.copied, vec!["two\n\nthree\n\nfour\n"]);
         assert_eq!(world.nav.state(), StateName::Page);
         assert_eq!(world.message(), "Yanked 3 blocks");
+    }
+
+    const NESTED_CODE: &str = "1. Sign in and open the tab.\n2. Edit each record and set it to:\n\n   ```\n   74.207.245.208\n   ```\n\n   Expect a host of `@`.\n3. Save each one.\n";
+
+    #[test]
+    fn should_step_through_code_in_an_item_when_pressing_j_and_k() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        let mut seen = Vec::new();
+        for key in ["j", "j", "j", "k", "k", "k"] {
+            world.press(key);
+            let kind = world.nav.bands(&world.layout).focus_kind;
+            let first = world.focused().lines().next().unwrap().to_owned();
+            seen.push((first, kind));
+        }
+        let item = ("Edit each record and set it to:".to_owned(), StopKind::Text);
+        let code = ("```".to_owned(), StopKind::Special);
+        assert_eq!(
+            seen,
+            [
+                item.clone(),
+                code.clone(),
+                ("Save each one.".to_owned(), StopKind::Text),
+                code,
+                item,
+                ("Sign in and open the tab.".to_owned(), StopKind::Text),
+            ]
+        );
+    }
+
+    #[test]
+    fn should_pass_an_item_that_is_only_code_when_pressing_j() {
+        let mut world = World::new("- a\n- ```\n  x\n  ```\n- b\n", 600.0);
+        world.keys(&["j", "j"]);
+        assert_eq!(world.focused(), "b");
+    }
+
+    #[test]
+    fn should_yank_the_item_or_only_its_code_when_code_is_nested() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        world.keys(&["j", "y", "y", "j", "y", "y"]);
+        let item = "Edit each record and set it to:\n\n   ```\n   74.207.245.208\n   ```\n\n   Expect a host of `@`.\n";
+        assert_eq!(world.clipboard.copied, [item, "74.207.245.208\n"]);
+        assert_eq!(world.message(), "Yanked code");
+    }
+
+    #[test]
+    fn should_yank_clean_code_when_it_is_deeply_nested_or_quoted() {
+        for (source, moves) in [
+            (
+                "- a\n  - b\n    - c\n\n      ```\n      x\n        y\n      ```\n",
+                3,
+            ),
+            ("> a\n>\n> ```\n> x\n>   y\n> ```\n>\n> b\n", 1),
+            ("10. ```\n    x\n      y\n    ```\n", 0),
+        ] {
+            let mut world = World::new(source, 600.0);
+            for _ in 0..moves {
+                world.press("j");
+            }
+            world.keys(&["y", "y"]);
+            assert_eq!(world.clipboard.copied, ["x\n  y\n"], "{source:?}");
+        }
+    }
+
+    #[test]
+    fn should_select_across_the_item_when_visual_mode_covers_nested_code() {
+        let mut world = World::new(NESTED_CODE, 600.0);
+        world.keys(&["j", "v", "j", "j"]);
+        assert_eq!(world.nav.bands(&world.layout).outlined.len(), 1);
+        world.press("y");
+        let copied = &world.clipboard.copied[0];
+        assert!(copied.starts_with("Edit each"), "{copied}");
+        assert!(
+            copied.contains("   ```\n   74.207.245.208\n   ```\n"),
+            "{copied}"
+        );
+        assert!(copied.ends_with("Save each one.\n"), "{copied}");
+    }
+
+    #[test]
+    fn should_focus_nested_code_when_a_search_match_is_in_it() {
+        for (query, expected) in [
+            ("74.207", "```"),
+            ("Expect", "Edit each record and set it to:"),
+        ] {
+            let mut world = World::new(NESTED_CODE, 600.0);
+            world.press("/");
+            world.typed(query);
+            world.press("enter");
+            assert_eq!(world.focused().lines().next(), Some(expected));
+        }
     }
 
     #[test]

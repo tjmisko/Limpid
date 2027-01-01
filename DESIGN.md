@@ -283,7 +283,9 @@ terminal.
 
 A block cursor selects one block at a time. Paragraphs, code blocks,
 diagrams, tables, blockquotes, list items and question fields are stops;
-headings and rules are not. The cursor moves with `j` / `k` and the up and
+headings and rules are not. Code blocks, diagrams and tables inside a list
+item, quote or footnote are stops too, after the item or quote that holds
+them. The cursor moves with `j` / `k` and the up and
 down arrows, and the viewport follows only when the block would otherwise be
 off screen. The cursor starts on the first stop in the restored viewport, so
 something is always focused. Editors and saved comments appear at the end of

@@ -250,20 +250,55 @@ pub fn blocks_text(source: &str, ranges: &[Range<usize>]) -> String {
         return String::new();
     };
     let text = slice(source, &(start..end));
-    // The range may start after the fence's indent; the indent is part of the fence.
-    let line_start = source
-        .get(..start)
-        .map_or(start, |head| head.rfind('\n').map_or(0, |at| at + 1));
-    let indented = source
-        .get(line_start..start)
-        .filter(|gap| !gap.is_empty() && gap.chars().all(|c| c == ' '))
-        .and_then(|_| source.get(line_start..end));
     if ranges.len() == 1
-        && let Some(code) = fence_body(indented.unwrap_or(text))
+        && let Some(code) = fence_body(&outside_container(source, start, text))
     {
         return finish_code(&code);
     }
     finish(text)
+}
+
+/// `text`, which starts at `start`, without the indent and quote marks that
+/// the list items and quotes around it put before its later lines.
+pub fn outside_container(source: &str, start: usize, text: &str) -> String {
+    let before = source.get(..start).unwrap_or("");
+    let prefix = before.rsplit('\n').next().unwrap_or("");
+    let width = prefix.chars().count();
+    let quotes = prefix.matches('>').count();
+    let strip = |line: &str| {
+        let mut quotes = quotes;
+        let rest = line
+            .char_indices()
+            .take(width)
+            .find(|&(_, c)| match c {
+                ' ' | '\t' => false,
+                '>' if quotes > 0 => {
+                    quotes -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .map_or_else(
+                || {
+                    line.char_indices()
+                        .nth(width)
+                        .map_or(line.len(), |(at, _)| at)
+                },
+                |(at, _)| at,
+            );
+        line[rest..].to_owned()
+    };
+    text.split('\n')
+        .enumerate()
+        .map(|(at, line)| {
+            if at == 0 {
+                line.to_owned()
+            } else {
+                strip(line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Code keeps its own leading indent; only blank lines around it go.

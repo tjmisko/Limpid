@@ -981,6 +981,25 @@ mod tests {
     }
 
     #[test]
+    fn should_focus_code_in_a_list_item_when_it_is_clicked() {
+        let mut page = page("- one\n\n  ```\n  code\n  ```\n- two\n");
+        let (at, x, y) = {
+            let layout = page.layout.as_ref().unwrap();
+            let code = &cursor::collect_stops(layout)[1];
+            assert_eq!(code.kind, cursor::StopKind::Special);
+            let rect = code.rect;
+            (
+                code.src.clone(),
+                layout.column_x + rect.x + 5.0,
+                rect.y + rect.h / 2.0,
+            )
+        };
+        let y = y - page.scroll;
+        click(&mut page, (x, y), 10);
+        assert_eq!(page.nav.cursor().src, Some(at));
+    }
+
+    #[test]
     fn drags_select_ranges_in_both_directions_and_keyboard_y_copies_them() {
         for (from, to) in [(0, 2), (2, 0)] {
             let mut page = page("one\n\ntwo\n\nthree\n\nfour\n");

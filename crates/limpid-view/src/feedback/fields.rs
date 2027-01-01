@@ -8,6 +8,7 @@
 //! range inside the block it follows; [`Synthetic`] says what each one is.
 
 use crate::layout::{
+    block::stops_when_nested,
     field::{CHOSEN_MARK, box_text},
     list::item_source,
 };
@@ -523,18 +524,20 @@ struct Splicer<'a> {
     /// Where the box for a comment not yet saved goes.
     new_box_target: Option<&'a Range<usize>>,
     rows: u16,
-    /// Source spans of the list items in the document.
+    /// Source spans of the list items in the document, and of the blocks in
+    /// them that are stops of their own.
     items: HashSet<Range<usize>>,
     /// Pending comments about a top-level block, by its index.
     after_block: BTreeMap<usize, Vec<&'a CommentEntry>>,
-    /// Pending comments about a list item, by its span.
+    /// Pending comments about a list item or a block in one, by its span.
     in_item: HashMap<Range<usize>, Vec<&'a CommentEntry>>,
     synthetic: HashMap<Range<usize>, Synthetic>,
     taken: HashSet<usize>,
     box_placed: bool,
 }
 
-/// The spans of every list item in `blocks`, nested lists included.
+/// The spans of every list item in `blocks` and of the stops inside them,
+/// nested lists included.
 fn collect_items(blocks: &[Block], out: &mut HashSet<Range<usize>>) {
     for block in blocks {
         let BlockKind::List { items, .. } = &block.kind else {
@@ -542,6 +545,12 @@ fn collect_items(blocks: &[Block], out: &mut HashSet<Range<usize>>) {
         };
         for item in items {
             out.insert(item_source(&item.blocks, &block.src));
+            let nested = item.blocks.iter();
+            out.extend(
+                nested
+                    .filter(|block| stops_when_nested(&block.kind))
+                    .map(|block| block.src.clone()),
+            );
             collect_items(&item.blocks, out);
         }
     }
@@ -727,6 +736,12 @@ impl Splicer<'_> {
             let real = self.real(block);
             out.push(real);
             if !top {
+                let entries = self.in_item.remove(&block.src).unwrap_or_default();
+                self.comments_about(&block.src, &entries, &mut out);
+                if !self.box_placed && self.new_box_target == Some(&block.src) {
+                    let boxed = self.box_block(&block.src);
+                    out.push(boxed);
+                }
                 continue;
             }
             if let BlockKind::Field { id, .. } = &block.kind {

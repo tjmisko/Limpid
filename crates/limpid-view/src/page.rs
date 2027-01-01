@@ -1022,15 +1022,25 @@ impl DocPage {
         // The cursor follows its block by text, since offsets shift when text
         // above it changes.
         let cursor_block = self.layout.as_ref().and_then(|layout| {
-            let top = self.nav.cursor().stop(layout)?.top;
-            Some((top, block_text(&self.doc, top)?.to_owned()))
+            let stop = self.nav.cursor().stop(layout)?;
+            let block = self.doc.blocks.get(stop.top)?.src.clone();
+            // A stop inside the block is remembered by its place in it.
+            let within = (stop.src != block && stop.src.start >= block.start)
+                .then(|| stop.src.start - block.start..stop.src.end - block.start);
+            let text = block_text(&self.doc, stop.top)?.to_owned();
+            Some((stop.top, text, within))
         });
         self.doc = new_doc;
         self.title = title_of(&self.doc, &self.fallback_title);
         self.sync_feedback_title();
-        let retargeted = cursor_block.and_then(|(top, text)| {
+        let retargeted = cursor_block.and_then(|(top, text, within)| {
             let index = find_block_like(&self.doc, &text, top)?;
-            Some(self.doc.blocks.get(index)?.src.clone())
+            let src = self.doc.blocks.get(index)?.src.clone();
+            let same = block_text(&self.doc, index) == Some(text.as_str());
+            match within.filter(|_| same) {
+                Some(within) => Some(src.start + within.start..src.start + within.end),
+                None => Some(src),
+            }
         });
         self.nav.retarget_cursor(retargeted);
         self.adopt_document();
@@ -4807,6 +4817,19 @@ mod tests {
         paint(&mut page, 800, 600, 1.0);
         assert_offsets(&page, &[120.0]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn should_keep_the_cursor_on_nested_code_when_text_is_inserted_above_on_reload() {
+        let source = "- one\n- two\n\n  ```\n  code\n  ```\n- three\n";
+        let mut page = page(source);
+        paint(&mut page, 800, 600, 1.0);
+        press(&mut page, "j");
+        press(&mut page, "j");
+        assert_eq!(focused(&page), "```\n  code\n  ```");
+        page.replace_source(&format!("new first\n\n{source}"));
+        paint(&mut page, 800, 600, 1.0);
+        assert_eq!(focused(&page), "```\n  code\n  ```");
     }
 
     #[test]

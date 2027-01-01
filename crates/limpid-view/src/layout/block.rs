@@ -116,13 +116,18 @@ pub fn margins(kind: &BlockKind, flow: Flow) -> (f32, f32) {
     }
 }
 
-fn is_comment(kind: &BlockKind) -> bool {
+/// Whether a block inside a list item, quote or footnote is a stop of its
+/// own. Text there belongs to the stop around it.
+pub fn stops_when_nested(kind: &BlockKind) -> bool {
     matches!(
         kind,
-        BlockKind::Annotation {
-            kind: AnnotationKind::Comment,
-            ..
-        }
+        BlockKind::Code { .. }
+            | BlockKind::Mermaid { .. }
+            | BlockKind::Table { .. }
+            | BlockKind::Annotation {
+                kind: AnnotationKind::Comment,
+                ..
+            }
     )
 }
 
@@ -169,8 +174,7 @@ pub fn stack(cx: &mut Cx, blocks: &[Block], y: f32, flow: Flow) -> (Vec<LaidBloc
 }
 
 pub fn lay_block(cx: &mut Cx, block: &Block, index: usize, y: f32, flow: Flow) -> LaidBlock {
-    // A comment inside a list item is a stop of its own.
-    let stop = (flow.top_level || is_comment(&block.kind)) && is_stop(&block.kind);
+    let stop = is_stop(&block.kind) && (flow.top_level || stops_when_nested(&block.kind));
     let make = |content: Content, height: f32| LaidBlock {
         index,
         src: block.src.clone(),
