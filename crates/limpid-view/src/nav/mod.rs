@@ -644,7 +644,7 @@ impl Nav {
             outlined = covered
                 .iter()
                 .filter(|s| {
-                    s.kind == StopKind::Special
+                    matches!(s.kind, StopKind::Special | StopKind::Note)
                         || (s.kind == StopKind::Question && &s.src == cursor)
                 })
                 .map(|s| (s.kind, s.rect))

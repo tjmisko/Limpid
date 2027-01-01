@@ -13,7 +13,6 @@ use super::{
 };
 use crate::{
     editor::paint::{EDITOR_FONT_SIZE, GRID_LINE_HEIGHT},
-    nav::cursor::band_reach,
     paint::Rect,
     text::TextStyle,
     theme::{Color, Theme},
@@ -42,37 +41,37 @@ pub fn grid_row_height(font_size: f32) -> f32 {
     (font_size * GRID_LINE_HEIGHT).round().max(1.0)
 }
 
-/// Padding and border around the editor box text, device pixels.
-fn frame(cx: &Cx) -> (f32, f32) {
-    (cx.px(12.0), cx.px(1.0).round().max(1.0))
-}
+/// Padding of comments and of the editor box, CSS px: the same, so text stays
+/// put when a comment is opened for editing.
+pub const BOX_PAD_X: f32 = 20.0;
+pub const BOX_PAD_Y: f32 = 16.0;
 
 /// How a box of text looks: padding and radius in CSS px.
 struct Look {
     pad_x: f32,
     pad_y: f32,
     radius: f32,
-    /// Inset from the article edges on both sides, whatever the indent.
-    bleed: bool,
+    /// Spans the whole text column, whatever the indent.
+    full_column: bool,
 }
 
 const FIELD: Look = Look {
     pad_x: 16.0,
     pad_y: 10.0,
     radius: 8.0,
-    bleed: false,
+    full_column: false,
 };
 const COMMENT: Look = Look {
-    pad_x: 14.0,
-    pad_y: 10.0,
+    pad_x: BOX_PAD_X,
+    pad_y: BOX_PAD_Y,
     radius: 10.0,
-    bleed: true,
+    full_column: true,
 };
 const REPLY: Look = Look {
-    pad_x: 10.0,
-    pad_y: 8.0,
+    pad_x: 14.0,
+    pad_y: 11.0,
     radius: 6.0,
-    bleed: false,
+    full_column: false,
 };
 
 /// Hanging indent of a list item in a note, CSS px.
@@ -87,14 +86,13 @@ const ITEM_GAP: f32 = 6.0;
 /// Space between a question's options and the reply box under them, CSS px.
 const REPLY_GAP: f32 = 10.0;
 
-/// The column slice a box with `look` takes: inset like the focus band from
-/// the article edges, even inside a list item.
+/// The column slice a box with `look` takes: the flow it sits in, or the
+/// whole text column even inside a list item.
 fn slot(cx: &Cx, flow: Flow, look: &Look) -> (f32, f32) {
-    if !look.bleed {
-        return (flow.x, flow.width);
+    if look.full_column {
+        return (0.0, cx.column_width);
     }
-    let reach = band_reach(cx.gutter, cx.scale);
-    (-reach, cx.column_width + 2.0 * reach)
+    (flow.x, flow.width)
 }
 
 /// Append `tail` to `head`, moving its ranges past the text already there.
@@ -332,8 +330,7 @@ pub fn lay_field(
 }
 
 /// A saved or pending reply or comment, or the editor box when `text` is a
-/// box marker. Comments are monospace and blue; replies stand out in the
-/// ink colour.
+/// box marker. Both are in the ink colour, comments in monospace.
 #[allow(clippy::too_many_arguments)]
 pub fn lay_annotation(
     cx: &mut Cx,
@@ -352,13 +349,7 @@ pub fn lay_annotation(
     let (look, base, size, line, border) = match kind {
         AnnotationKind::Comment => {
             let size = cx.font_px(15.0);
-            (
-                &COMMENT,
-                TextStyle::mono(theme.blue),
-                size,
-                size * 1.7,
-                None,
-            )
+            (&COMMENT, TextStyle::mono(theme.ink), size, size * 1.7, None)
         }
         AnnotationKind::Reply => (
             &REPLY,
@@ -459,10 +450,11 @@ fn lay_box(
     stop: bool,
     rows: u16,
 ) -> LaidBlock {
-    let (padding, border) = frame(cx);
+    let border = cx.px(1.0).round().max(1.0);
+    let (padding, pad_y) = (cx.px(BOX_PAD_X), cx.px(BOX_PAD_Y));
     let rows = rows.max(1);
     let grid_height = f32::from(rows) * grid_row_height(cx.font_px(EDITOR_FONT_SIZE));
-    let height = grid_height + 2.0 * (padding + border);
+    let height = grid_height + 2.0 * (pad_y + border);
     let (x, width) = slot(cx, flow, &COMMENT);
     let style = TextStyle::sans(flow.ink);
     let empty = inline::build_inlines(
@@ -480,7 +472,7 @@ fn lay_box(
         width,
         height,
         padding,
-        pad_y: padding,
+        pad_y,
         radius: cx.px(COMMENT.radius),
         border: None,
         parts: Vec::new(),
@@ -500,21 +492,20 @@ fn lay_box(
 /// The rectangle inside a box block's frame where the editor grid goes, in
 /// the same coordinates as `outer`.
 pub fn box_inner(outer: Rect, scale: f32) -> Rect {
-    let padding = 12.0 * scale;
     let border = scale.round().max(1.0);
-    let inset = padding + border;
+    let (inset_x, inset_y) = (BOX_PAD_X * scale + border, BOX_PAD_Y * scale + border);
     Rect::new(
-        outer.x + inset,
-        outer.y + inset,
-        (outer.w - 2.0 * inset).max(0.0),
-        (outer.h - 2.0 * inset).max(0.0),
+        outer.x + inset_x,
+        outer.y + inset_y,
+        (outer.w - 2.0 * inset_x).max(0.0),
+        (outer.h - 2.0 * inset_y).max(0.0),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{layout::lay_out, nav::cursor::BLEED_INSET, text::Fonts, theme::Theme};
+    use crate::{layout::lay_out, text::Fonts, theme::Theme};
     use limpid_core::{
         doc::{BlockKind, Mode, parse},
         settings::Settings,
@@ -667,27 +658,22 @@ mod tests {
         let (_, layout) = laid("para\n\n<!-- limpid comment\nThis leaks.\n-->\n");
         let note = pending(&layout, PendingKind::Annotation);
         assert!(note.stop);
-        let expected = 15.0 * 1.7 + 2.0 * (10.0 + 1.0);
+        let expected = 15.0 * 1.7 + 2.0 * (BOX_PAD_Y + 1.0);
         assert!((note.rect.h - expected).abs() < 1.0, "{}", note.rect.h);
     }
 
     #[test]
-    fn should_inset_a_comment_like_the_focus_band_when_it_sits_at_the_top_level() {
+    fn should_keep_a_comment_inside_the_text_column_when_it_sits_at_the_top_level() {
         let (_, layout) = laid("para\n\n<!-- limpid comment\nNote\n-->\n");
         let note = pending(&layout, PendingKind::Annotation);
-        let reach = layout.gutter - BLEED_INSET;
-        assert!(reach > 0.0);
-        assert_eq!(
-            note.rect.x, -reach,
-            "the callout reaches into the page padding"
-        );
-        assert_eq!(note.rect.w, layout.column_width + 2.0 * reach);
+        assert_eq!(note.rect.x, 0.0);
+        assert_eq!(note.rect.w, layout.column_width);
         let Content::Pending(shape) = &note.content else {
             unreachable!()
         };
         assert_eq!(
             (shape.radius, shape.padding, shape.pad_y),
-            (10.0, 14.0, 10.0)
+            (10.0, BOX_PAD_X, BOX_PAD_Y)
         );
     }
 
@@ -835,7 +821,7 @@ mod tests {
             (parts[1].1 - parts[0].2 - PARAGRAPH_GAP).abs() < 0.5,
             "{parts:?}"
         );
-        let expected = 2.0 * 15.0 * 1.7 + PARAGRAPH_GAP + 2.0 * (10.0 + 1.0);
+        let expected = 2.0 * 15.0 * 1.7 + PARAGRAPH_GAP + 2.0 * (BOX_PAD_Y + 1.0);
         assert!((height - expected).abs() < 1.0, "{height}");
     }
 
@@ -858,7 +844,10 @@ mod tests {
         let Content::Pending(shape) = &reply.content else {
             unreachable!()
         };
-        assert_eq!((shape.radius, shape.padding, shape.pad_y), (6.0, 10.0, 8.0));
+        assert_eq!(
+            (shape.radius, shape.padding, shape.pad_y),
+            (6.0, 14.0, 11.0)
+        );
     }
 
     #[test]

@@ -463,7 +463,7 @@ fn paint_outlines(
         theme.focus_edge
     };
     match bands.focus_kind {
-        StopKind::Special => {
+        StopKind::Special | StopKind::Note => {
             cursor::paint_outline(canvas, layout, bands.focus_kind, focus, scroll, edge)
         }
         StopKind::Question => {

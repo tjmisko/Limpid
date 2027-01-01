@@ -557,7 +557,6 @@ impl Layout {
             fonts,
             viewport_css_width: self.state.viewport_css_width,
             column_width: self.column_width,
-            gutter: self.gutter,
         };
         let nested = match self.blocks.last_mut() {
             Some(field) if field::answers(doc, self.state.next, field) => {
