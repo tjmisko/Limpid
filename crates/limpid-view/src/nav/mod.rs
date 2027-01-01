@@ -17,6 +17,7 @@ pub mod path_bar;
 pub mod progress;
 mod prompt;
 pub mod search;
+pub mod special_yank;
 pub mod status;
 pub mod yank;
 
@@ -94,6 +95,8 @@ pub enum Request {
     TogglePathBar,
     /// `gf`: open the files named in this source range.
     GotoFile(Range<usize>),
+    /// `ctrl+y`: list what can be yanked from the stops at these ranges.
+    SpecialYank(Vec<Range<usize>>),
     /// `:!cmd`: run `cmd` in the user's shell.
     Shell(String),
     Pick(PickScope),
@@ -669,6 +672,29 @@ impl Nav {
         Some(stops[low].src.start..stops[high].src.end)
     }
 
+    /// The source ranges of the selected stops, or of the focused one.
+    fn selected_stops(&self, layout: &Layout) -> Vec<Range<usize>> {
+        let stops = collect_stops(layout);
+        let Some(at) = self.cursor.locate(&stops) else {
+            return Vec::new();
+        };
+        let from = self
+            .visual_anchor
+            .as_ref()
+            .and_then(|anchor| stops.iter().position(|stop| &stop.src == anchor))
+            .unwrap_or(at);
+        stops[from.min(at)..=from.max(at)]
+            .iter()
+            .map(|stop| stop.src.clone())
+            .collect()
+    }
+
+    /// Yank `text`, one piece of a block, and end the visual selection.
+    pub fn yank_piece(&mut self, text: &str, now_ms: u64, io: &mut Io) {
+        self.visual_anchor = None;
+        self.copy(text, &yank::piece_label(text), now_ms, io);
+    }
+
     /// Handle one key press.
     pub fn handle(&mut self, input: &KeyInput, now_ms: u64, env: &mut Env, io: &mut Io) -> Outcome {
         let mut out = Outcome::default();
@@ -834,6 +860,10 @@ impl Nav {
             Action::Yank if self.visual_anchor.is_some() => self.yank_selection(now_ms, env, io),
             Action::Yank => self.operator = Some(Operator::start_with_count(now_ms, count)),
             Action::YankPage => self.copy_page(now_ms, env, io),
+            Action::SpecialYank => {
+                let stops = self.selected_stops(env.layout);
+                out.requests.push(Request::SpecialYank(stops));
+            }
             Action::CopyFeedback => {
                 let result = io.actions.copy_feedback();
                 self.report(result, now_ms, "no feedback to copy");

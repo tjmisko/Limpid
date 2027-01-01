@@ -278,6 +278,7 @@ history is shared by every window and kept in
 match like Vim's `nzz`. `v` and `y` select and copy, `Y` (or `:copy`) copies
 the page led by a link to its file, `F` (or `:feedback`, `:fb`) copies the feedback,
 `t` or `F1` toggles the contents rail, `F8` the bar along the top that shows the file's full path (after the title and project, for an agent page), `r` reloads, and `+`, `-` and `0` zoom.
+`Ctrl-y` lists the inline code, links, URLs and file paths of the focused block (or the visual selection) in a small menu: `j` / `k` and `Enter`, a digit or a click yanks one, and `Esc`, `q` or `Ctrl-y` closes it.
 `gf` opens the file a block (or the visual selection) names: Markdown opens as a buffer, anything else runs `[view] open_command`, and several matches show a picker.
 `h` / `l` (or Left / Right) scroll the focused table or code block sideways, or
 the first wide one in view when the focus is elsewhere. With the mouse, a

@@ -27,7 +27,12 @@ fn window(total: usize, selected: Option<usize>, rows: usize) -> Range<usize> {
 
 /// The line under the names: where the selection is when they do not all
 /// show, and whether there may be more.
-fn footer(total: usize, selected: Option<usize>, shown: usize, truncated: bool) -> Option<String> {
+pub(crate) fn footer(
+    total: usize,
+    selected: Option<usize>,
+    shown: usize,
+    truncated: bool,
+) -> Option<String> {
     if shown >= total && !truncated {
         return None;
     }
@@ -41,14 +46,15 @@ fn footer(total: usize, selected: Option<usize>, shown: usize, truncated: bool) 
     Some(text)
 }
 
-struct Painter<'a> {
-    fonts: &'a mut Fonts,
-    theme: &'a Theme,
-    size: f32,
+/// Shapes the rows of a popup.
+pub(crate) struct Painter<'a> {
+    pub fonts: &'a mut Fonts,
+    pub theme: &'a Theme,
+    pub size: f32,
 }
 
 impl Painter<'_> {
-    fn shape(&mut self, text: &str, color: Color) -> TextBlock {
+    pub fn shape(&mut self, text: &str, color: Color) -> TextBlock {
         let mut block = TextBlock::new(self.fonts, self.size, self.size * 1.4);
         block.set_text(
             self.fonts,
@@ -61,7 +67,7 @@ impl Painter<'_> {
     }
 
     /// `text` in at most `width`, its end cut off with an ellipsis.
-    fn shape_within(&mut self, text: &str, color: Color, width: f32) -> TextBlock {
+    pub fn shape_within(&mut self, text: &str, color: Color, width: f32) -> TextBlock {
         let mut block = self.shape(text, color);
         let mut keep = text.chars().count();
         while extent(&block) > width && keep > 0 {

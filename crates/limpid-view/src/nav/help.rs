@@ -80,6 +80,7 @@ fn describe(action: Action) -> &'static str {
         Action::Visual => "Visual selection",
         Action::Yank => "Yank: yy block, yis section, y j / k blocks",
         Action::YankPage => "Copy the whole page, led by a link to its file",
+        Action::SpecialYank => "Pick code, a URL or a path in the block to yank",
         Action::CopyFeedback => "Copy the feedback, led by a link to its file",
         Action::ZoomIn => "Zoom in",
         Action::ZoomOut => "Zoom out",

@@ -202,6 +202,18 @@ impl Document {
     }
 }
 
+/// Longest piece named whole in the message after a yank, in characters.
+const PIECE_LABEL_CHARS: usize = 60;
+
+/// How the message after a yank names `piece`.
+pub fn piece_label(piece: &str) -> String {
+    if piece.chars().count() <= PIECE_LABEL_CHARS {
+        return piece.to_owned();
+    }
+    let head: String = piece.chars().take(PIECE_LABEL_CHARS - 1).collect();
+    format!("{head}…")
+}
+
 /// How long the operator waits for its next key.
 pub const OPERATOR_TIMEOUT_MS: u64 = 2000;
 
@@ -755,6 +767,13 @@ mod tests {
         let mut operator = Operator::start(0);
         operator.feed(&Chord::parse("i").unwrap());
         assert_eq!(operator.pending_text(), "yi");
+    }
+
+    #[test]
+    fn should_shorten_a_piece_when_naming_a_long_one() {
+        assert_eq!(piece_label("./install.sh"), "./install.sh");
+        assert_eq!(piece_label(&"é".repeat(60)), "é".repeat(60));
+        assert_eq!(piece_label(&"é".repeat(61)), format!("{}…", "é".repeat(59)));
     }
 
     #[test]

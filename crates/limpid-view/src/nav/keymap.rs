@@ -59,6 +59,8 @@ pub enum Action {
     Visual,
     Yank,
     YankPage,
+    /// List the code, URLs and paths of the focused block, to yank one.
+    SpecialYank,
     CopyFeedback,
     ZoomIn,
     ZoomOut,
@@ -118,6 +120,7 @@ const TABLE: &[(Action, &str, &str)] = &[
     (Action::Visual, "visual", "v"),
     (Action::Yank, "yank", "y"),
     (Action::YankPage, "yank_page", "shift+y"),
+    (Action::SpecialYank, "special_yank", "ctrl+y"),
     (Action::CopyFeedback, "copy_feedback", "shift+f"),
     (Action::ZoomIn, "zoom_in", "+, ="),
     (Action::ZoomOut, "zoom_out", "-"),

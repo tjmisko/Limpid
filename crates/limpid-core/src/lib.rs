@@ -13,6 +13,7 @@ pub mod page_meta;
 pub mod pi;
 pub mod recent;
 pub mod replies;
+pub mod yank_pieces;
 pub mod zoom;
 
 // Defined in the crate that the launcher and the bridge link too.

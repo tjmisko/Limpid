@@ -7,6 +7,7 @@ use self::load::{Input, Loader, Waker};
 pub mod empty;
 mod mouse;
 pub mod overlay;
+mod special_yank;
 mod top_bar;
 use self::overlay::{Overlay, OverlayDone};
 use crate::{
@@ -17,8 +18,8 @@ use crate::{
     goto_file::{self, FileRefsFinder, Opener, SpawnOpener, TargetFinder},
     layout::{Layout, LayoutOptions, boxes::default_env, lay_out_in, rail::RailFollow},
     nav::{
-        ActionResult, Bands, CloseKind, Io, Nav, NavOptions, NoActions, PageActions, Position,
-        Request, ZoomStep,
+        self, ActionResult, Bands, CloseKind, Io, Nav, NavOptions, NoActions, PageActions,
+        Position, Request, ZoomStep,
         command::{BufferCommand, ListKind, PickScope},
         complete::{self, PathBase},
         cursor::{self, Env, StopKind},
@@ -361,6 +362,8 @@ pub struct DocPage {
     mouse: mouse::Mouse,
     // The right-click menu, when one is open.
     menu: Option<mouse::ContextMenu>,
+    /// The `ctrl+y` menu, when it is open.
+    special_yank: Option<nav::special_yank::Menu>,
     settings: Settings,
     path: Option<PathBuf>,
     /// Whether the bar along the top names the file; the window decides,
@@ -689,6 +692,7 @@ impl DocPage {
             input_mode: InputMode::default(),
             mouse: mouse::Mouse::default(),
             menu: None,
+            special_yank: None,
             settings: settings.clone(),
             path: None,
             path_bar: settings.view.path_bar,
@@ -1293,6 +1297,7 @@ impl DocPage {
                 self.outbox.push(WindowRequest::Command(command));
             }
             Request::GotoFile(range) => self.goto_file(range),
+            Request::SpecialYank(stops) => self.open_special_yank(&stops),
             Request::Shell(command) => self.start_shell(&command),
             Request::Pick(scope) => self.start_picker(scope),
             Request::Buffer(command) => self.buffer_command(command),
@@ -1465,6 +1470,9 @@ impl DocPage {
             return self.menu_key(input) || self.keyboard_mode();
         }
         let switched = self.keyboard_mode();
+        if self.special_yank.is_some() {
+            return self.special_yank_key(input) || switched;
+        }
         if self.box_open() {
             // Every key belongs to the editor; they arrive through
             // [`DocPage::editor_key`].
@@ -2001,6 +2009,7 @@ impl DocPage {
             help::paint(canvas, &mut fonts, &self.theme, scale, bar, &view);
         }
         self.paint_menu(canvas, scale);
+        self.paint_special_yank(canvas, scale);
         status::paint(
             canvas,
             &mut self.fonts.borrow_mut(),

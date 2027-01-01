@@ -313,6 +313,7 @@ Code blocks carry a hover copy button.
 | `t` or `F1` | Toggle the rail |
 | `F8` | Toggle the path bar (`toggle_path_bar`) |
 | `gf` | Open the file named in the focused block or visual selection (picker when several) |
+| `Ctrl-y` | List the inline code, URLs and file paths of the focused block or visual selection, to yank one (`special_yank`) |
 
 The box is a plain text box by default (`editor.mode = "native"`): typing
 inserts, `Enter` starts a line, the arrow keys move (with `Shift` they select,

@@ -561,6 +561,11 @@ impl DocPage {
         }
     }
 
+    /// Where the pointer was last seen, measured like the document.
+    pub(super) fn mouse_position(&self) -> Option<(f32, f32)> {
+        self.mouse.position
+    }
+
     pub(super) fn pointer_source(&self) -> Option<Range<usize>> {
         let (x, y) = self.mouse.position?;
         self.block_at_pointer(x, y)
@@ -595,6 +600,9 @@ impl DocPage {
         self.input_mode = InputMode::Mouse;
         if let PointerEvent::Moved { x, y } = event {
             self.mouse.position = Some((x, y));
+        }
+        if self.special_yank.is_some() {
+            return self.special_yank_pointer(event) || switched;
         }
         if self.menu.is_some() {
             match event {
