@@ -100,6 +100,8 @@ pub enum Request {
     /// `:!cmd`: run `cmd` in the user's shell.
     Shell(String),
     Pick(PickScope),
+    /// Pick a response of the session this page came from.
+    Responses,
     /// A buffer command, for the window to carry out.
     Buffer(BufferCommand),
 }
@@ -846,11 +848,8 @@ impl Nav {
             Action::SearchPrev => self.search_step(false, now_ms, env),
             Action::CommandOpen => self.open_prompt(Mode::Command),
             Action::ShellOpen => self.open_shell(env),
-            Action::Help => {
-                self.mode = Mode::Help;
-                self.help_scroll = 0;
-                self.keymap.reset();
-            }
+            Action::Responses => out.requests.push(Request::Responses),
+            Action::Help => self.open_help(),
             Action::Visual => {
                 self.visual_anchor = match self.visual_anchor {
                     Some(_) => None,
@@ -1004,6 +1003,12 @@ impl Nav {
         self.line.clear();
         self.completer.reset();
         self.history.stop_browsing();
+    }
+
+    fn open_help(&mut self) {
+        self.mode = Mode::Help;
+        self.help_scroll = 0;
+        self.keymap.reset();
     }
 
     fn help_key(&mut self, input: &KeyInput, out: &mut Outcome) {
@@ -1160,6 +1165,7 @@ impl Nav {
             Command::Shell(command) => out.requests.push(Request::Shell(command)),
             Command::Open => out.requests.push(Request::Pick(PickScope::All)),
             Command::Recent => out.requests.push(Request::Pick(PickScope::Recent)),
+            Command::Help => self.open_help(),
             Command::Buffer(command) => out.requests.push(Request::Buffer(command)),
             Command::Unknown(name) => self.flash(format!("Not a command: :{name}"), now_ms),
         }
@@ -2098,25 +2104,34 @@ mod tests {
         assert_eq!(world.nav.search_box(), None);
     }
 
+    fn open_help(world: &mut World) {
+        world.press(":");
+        world.typed("help");
+        world.press("enter");
+    }
+
     #[test]
-    fn should_open_and_close_the_key_reference_when_pressing_question_mark_and_escape() {
+    fn should_open_and_close_the_key_reference_when_help_is_run_and_escape_is_pressed() {
         let mut world = World::new("a\n\nb\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         assert_eq!(world.nav.state(), StateName::Help);
-        let (rows, _) = world.nav.help_view().unwrap();
-        assert!(rows.iter().any(|row| row.what == "Toggle this keymap"));
+        assert_eq!(world.nav.help_hint(), "Esc to close");
         world.press("escape");
         assert_eq!(world.nav.state(), StateName::Page);
         assert!(world.nav.help_view().is_none());
-        world.press("?");
-        world.press("?");
+    }
+
+    #[test]
+    fn should_ask_for_the_responses_when_question_mark_is_pressed() {
+        let mut world = World::new("a\n\nb\n", 600.0);
+        assert_eq!(world.press("?").requests, vec![Request::Responses]);
         assert_eq!(world.nav.state(), StateName::Page);
     }
 
     #[test]
     fn should_keep_page_keys_out_of_the_page_when_the_key_reference_is_open() {
         let mut world = World::new("a\n\nb\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         let outcome = world.press("j");
         assert_eq!(world.focused(), "a");
         assert!(outcome.requests.is_empty());
@@ -2159,7 +2174,7 @@ mod tests {
     #[test]
     fn should_list_the_path_bar_key_in_the_reference_when_the_help_opens() {
         let mut world = World::new("a\n", 600.0);
-        world.press("?");
+        open_help(&mut world);
         let (rows, _) = world.nav.help_view().unwrap();
         let row = rows
             .iter()

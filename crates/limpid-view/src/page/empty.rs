@@ -93,6 +93,7 @@ impl EmptyPage {
             // Nothing is behind the picker: dismissing it closes the window.
             OverlayDone::Dismissed => self.closing = true,
             OverlayDone::Open(path) => self.open(&path),
+            OverlayDone::Page(handoff) => self.outbox.push(WindowRequest::Open(handoff)),
             OverlayDone::Row(kind, row) => self.outbox.push(WindowRequest::Chose(kind, row)),
             OverlayDone::Command(BufferCommand::Edit(path)) => {
                 let path = super::expand_path(&path, &self.root, None);

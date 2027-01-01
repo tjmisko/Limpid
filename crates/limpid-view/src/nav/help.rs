@@ -90,6 +90,7 @@ fn describe(action: Action) -> &'static str {
         Action::AlternateBuffer => "Switch to the alternate buffer (:b#)",
         Action::JumpBack => "Back to the previous jump (e.g. 2 Ctrl-o)",
         Action::JumpForward => "Forward to the next jump",
+        Action::Responses => "Pick another response of this session",
         Action::Help => "Toggle this keymap",
         Action::Clear => "Clear selection and search highlight",
         Action::PickOption(_) => "Pick a question option",
@@ -363,7 +364,7 @@ mod tests {
         assert_eq!(keys_of(&rows, "First block"), "gg");
         assert_eq!(keys_of(&rows, "Last block"), "G");
         assert_eq!(keys_of(&rows, "Half a page down"), "Ctrl-d, PageDown");
-        assert_eq!(keys_of(&rows, "Toggle this keymap"), "?");
+        assert_eq!(keys_of(&rows, "Pick another response of this session"), "?");
         assert_eq!(keys_of(&rows, "Quit"), "q, Ctrl-q, Ctrl-w");
     }
 

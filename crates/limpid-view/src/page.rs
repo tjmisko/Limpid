@@ -7,9 +7,13 @@ use self::load::{Input, Loader, Waker};
 pub mod empty;
 mod mouse;
 pub mod overlay;
+mod responses;
 mod special_yank;
 mod top_bar;
-use self::overlay::{Overlay, OverlayDone};
+use self::{
+    overlay::{Overlay, OverlayDone},
+    responses::ResponseSearch,
+};
 use crate::{
     feedback::{
         Feedback, FeedbackHandle, Focus,
@@ -400,7 +404,7 @@ pub struct DocPage {
     paste: Box<dyn Paste>,
     /// The `:` line's earlier lines.
     command_history: Box<dyn crate::nav::history::CommandHistory>,
-    closer: Option<Box<dyn Closer>>,
+    closer: Option<Rc<dyn Closer>>,
     zoom_memory: Box<dyn ZoomMemory>,
     /// Paint the focus band, search highlights and status bar.
     chrome: bool,
@@ -420,6 +424,8 @@ pub struct DocPage {
     shell: Shell,
     /// `:open`, `:recent` and `:ls`: the picker, drawn over this document.
     overlay: Overlay,
+    /// `?`: looks for the session's responses before their picker opens.
+    responses: ResponseSearch,
     /// `gf`: how targets are found and external files opened.
     finder: Box<dyn TargetFinder>,
     opener: Box<dyn Opener>,
@@ -727,6 +733,7 @@ impl DocPage {
             loader: Loader::new(Mode::File, settings),
             shell: Shell::default(),
             overlay: Overlay::default(),
+            responses: ResponseSearch::default(),
             finder: Box::new(FileRefsFinder),
             opener: Box::new(SpawnOpener),
             goto_targets: Vec::new(),
@@ -796,7 +803,7 @@ impl DocPage {
     }
 
     pub fn with_closer(mut self, closer: Box<dyn Closer>) -> Self {
-        self.closer = Some(closer);
+        self.closer = Some(Rc::from(closer));
         self
     }
 
@@ -1300,6 +1307,7 @@ impl DocPage {
             Request::SpecialYank(stops) => self.open_special_yank(&stops),
             Request::Shell(command) => self.start_shell(&command),
             Request::Pick(scope) => self.start_picker(scope),
+            Request::Responses => self.find_responses(),
             Request::Buffer(command) => self.buffer_command(command),
         }
     }
@@ -1419,6 +1427,7 @@ impl DocPage {
         match done {
             OverlayDone::Dismissed => {}
             OverlayDone::Open(path) => self.open_here(&path),
+            OverlayDone::Page(handoff) => self.outbox.push(WindowRequest::Open(handoff)),
             OverlayDone::Row(ListKind::Files, row) => {
                 let targets = std::mem::take(&mut self.goto_targets);
                 if let Some(target) = targets.get(row) {
@@ -1498,6 +1507,9 @@ impl DocPage {
         let Some(outcome) = self.with_nav(|nav, env, io| nav.handle(input, now, env, io)) else {
             return switched;
         };
+        if !outcome.requests.contains(&Request::Responses) {
+            self.responses.cancel();
+        }
         let mut changed = outcome.redraw;
         for request in outcome.requests {
             self.perform(request);
@@ -2108,6 +2120,7 @@ impl DocPage {
     fn background_busy(&self) -> bool {
         self.loader.busy()
             || self.shell.busy()
+            || self.responses.busy()
             || self
                 .feedback
                 .as_ref()
@@ -2126,7 +2139,7 @@ impl DocPage {
             // that up, and serves where nobody wakes the loop.
             return feedback_period.min(LOAD_POLL_INTERVAL);
         }
-        if self.shell.busy() {
+        if self.shell.busy() || self.responses.busy() {
             return feedback_period.min(SHELL_POLL_INTERVAL);
         }
         feedback_period
@@ -2135,6 +2148,7 @@ impl DocPage {
     fn document_tick(&mut self) -> bool {
         let mut changed = self.poll_loaded();
         changed |= self.poll_shell();
+        changed |= self.poll_responses();
         changed |= self.nav.tick_completion();
         let delta = self.drag_scroll_delta();
         if delta != 0.0 {
@@ -2223,6 +2237,10 @@ pub mod load {
         pub fn with_waker(mut self, waker: Option<Waker>) -> Self {
             self.waker = waker;
             self
+        }
+
+        pub fn waker(&self) -> Option<Waker> {
+            self.waker.clone()
         }
 
         pub fn with_parser(mut self, parser: Parser) -> Self {
@@ -5246,6 +5264,8 @@ mod progress_tests {
     }
 
     fn press_help(page: &mut DocPage) {
-        page.handle_input(&KeyInput::named("?"));
+        for key in [":", "h", "enter"] {
+            page.handle_input(&KeyInput::named(key));
+        }
     }
 }

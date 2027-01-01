@@ -1174,10 +1174,12 @@ mod tests {
 
     #[test]
     fn prompts_and_help_keep_mouse_actions_out_of_the_document() {
-        for prompt in [":", "?", "/"] {
+        for prompt in [&[":"][..], &[":", "h", "enter"], &["/"]] {
             let mut page = page("one\n\ntwo\n");
             let second = point(&page, 1);
-            press(&mut page, prompt);
+            for key in prompt {
+                press(&mut page, key);
+            }
             let state = page.nav.state();
             click(&mut page, second, 0);
             click(&mut page, second, 100);

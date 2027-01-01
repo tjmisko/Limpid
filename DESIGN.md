@@ -314,6 +314,8 @@ Code blocks carry a hover copy button.
 | `F8` | Toggle the path bar (`toggle_path_bar`) |
 | `gf` | Open the file named in the focused block or visual selection (picker when several) |
 | `Ctrl-y` | List the inline code, URLs and file paths of the focused block or visual selection, to yank one (`special_yank`) |
+| `?` | Pick another response of the session the page came from (`responses`). On any other page, a message that names `:help` |
+| `:help`, `:h` | List every key. `help` can be given a key; it has none by default |
 
 The box is a plain text box by default (`editor.mode = "native"`): typing
 inserts, `Enter` starts a line, the arrow keys move (with `Shift` they select,
@@ -424,6 +426,19 @@ projects from colliding.
 Because identity is content, the sidecar is the durable record.
 `prune_pages` skips any page whose sidecar holds non-empty feedback, so
 pruning never drops feedback that was already saved with `:w`.
+
+### The session behind a page
+
+`?` on an agent page lists the session's responses. The page's meta names the
+agent and session, and `session_turns::for_page` reads that session's
+transcript again on a worker thread, so nothing has to be written ahead and
+later responses are listed: the meta's `source` when it is a file, else
+`~/.claude/projects/*/<session>.jsonl` or
+`~/.pi/agent/sessions/*/*_<session>.jsonl`. When there is no transcript it
+uses the index the last `/read ?` wrote. opencode pages are usually read from
+a pipe and bridge pages from another machine, so neither has a list. The
+shown response is found by its text, because `turn_spec` counts from the
+newest response and is stale once another arrives.
 
 ### Pull: `limpid-core feedback`
 
